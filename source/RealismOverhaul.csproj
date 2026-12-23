@@ -29,8 +29,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Compile Include="../../ERRFO-ArmorViewer/source/*.cs" Link="ArmorViewer/%(Filename)%(Extension)" />
-    <EmbeddedResource Include="../../ERRFO-ArmorViewer/source/armor-viewer.bundle" LogicalName="ArmorViewer.Shaders" />
+    <Compile Include="../ArmorViewer/source/*.cs" Link="ArmorViewer/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../ArmorViewer/source/armor-viewer.bundle" LogicalName="ArmorViewer.Shaders" />
 
     <EmbeddedResource Include="RoofGunSurfaceGeometry.json" LogicalName="ERRFO.RoofGunSurfaceGeometry.json" />
     <EmbeddedResource Include="M4RingSurfaceGeometry.json" LogicalName="ERRFO.M4RingSurfaceGeometry.json" />
@@ -194,7 +194,7 @@
   </ItemGroup>
 
   <PropertyGroup><PluginFile>realismoverhaul</PluginFile></PropertyGroup>
-  <Import Project="../../PluginDeployment/PluginFiles.targets" />
+  <Import Project="PluginFiles.targets" />
 </Project>
 
 
