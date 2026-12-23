@@ -1,0 +1,196 @@
+#if AIR_DECISIONS
+using UnityEngine;
+using System.Text;
+using System.Globalization;
+using FlightState=AIPlane.PlaneAIState;
+
+namespace ERRFO;
+
+internal static partial class AircraftGroundAttack
+{
+    private static AircraftDecisionLog? flightLog;
+    private static bool traceWarned;
+    private const string Header=
+        "time\tframe\tplane\tmodel\tfaction\tevent\tstate\tstateSec\tmode\ttarget\ttargetModel\tarmor\tfollow\tswitchIn"+
+        "\tx\ty\tz\tspeed\tvy\theading\tpitch\tthrottle\tcommand\tmaxHeight\tengine\tgear\tactive"+
+        "\twpX\twpY\twpZ\twpDist\twpHoriz\twpDY\twpAngle\twpClosing\twpBest"+
+        "\tgoalX\tgoalY\tgoalZ\tgoalDist\tgoalHeight\tgoalAngle\tbombs\tweaponSlot\ttrigger\tammoBySlot"+
+        "\tprofile\tangle\tplannedSpeed\tlaunchHeight\tlaunchRange\tfloor\teta\trail\tmiss\ttolerance\treqSlot\tshots\tgate"+
+        "\tpreviousGate\tpulloutFloor\tlaunchRequests\texitRemaining\tturnDegrees";
+    private sealed class Track
+    {
+        internal int Id;
+        internal FlightState State=(FlightState)(-1);
+        internal float Entered,Next,Best=float.PositiveInfinity;
+        internal Vector3 Waypoint;
+        internal bool Follow;
+        internal string? Event;
+        internal float RepeatAt;
+        internal float Heading,Turn;
+    }
+    private static readonly Dictionary<IntPtr,Track> tracks=new();
+
+    private static void StartDecisionTrace()
+    {
+        try
+        {
+            var log=new AircraftDecisionLog(Path.Combine(BepInEx.Paths.BepInExRootPath,"performance-recordings"),Header);
+            flightLog=log;
+            AppDomain.CurrentDomain.ProcessExit+=(_,_)=>log.Finish("exit");
+            Plugin.Logger.LogInfo("Aircraft decisions only -> "+log.Folder);
+        }
+        catch(Exception e){Plugin.Logger.LogWarning("Cannot open aircraft trace: "+e.Message);return;}
+        // Observe the actual results. Do not ask the AI to re-run decisions.
+        try
+        {
+            Patch(typeof(AIPlane), "NeedRefill", null, nameof(RefillDecision));
+            Patch(typeof(AIPlane), "TooFarFromBattleArea", null, nameof(LeashDecision));
+            Patch(typeof(AIPlane), "ExitDive", nameof(BeforeExit));
+            Patch(typeof(AIPlane), "SetFlyAroundConquerArea", null, nameof(AfterPatrol));
+            Patch(typeof(AIPlane), "GetBestAircraftVisibleEnemy", null, nameof(AfterSearch));
+        }
+        catch(Exception e){Plugin.Logger.LogWarning("Optional AI decision probes unavailable: "+e.Message);}
+    }
+    // Capture the last gate before native code clears the pass or moves the waypoint.
+    private static void BeforeExit(AIPlane __instance)=>Observe(__instance,"exit-dive");
+    private static void AfterPatrol(AIPlane __instance)=>Observe(__instance,"resume-patrol");
+    private static void AfterSearch(AIPlane __instance,Spottable? __result)
+    {
+        if(current?.Pointer==__instance.Pointer)Observe(__instance,__result is null?"search-empty":"search-found");
+    }
+    private static void RefillDecision(AIPlane __instance,bool __result)
+    {
+        if(__result&&current?.Pointer==__instance.Pointer)Observe(__instance,"native-refill");
+    }
+    private static void LeashDecision(AIPlane __instance,bool __result)
+    {
+        if(__result&&current?.Pointer==__instance.Pointer)Observe(__instance,"native-leash");
+    }
+    static partial void ForgetAircraft(IntPtr vehicle)=>tracks.Remove(vehicle);
+
+    private static string Field(string? value)
+    {
+        if(string.IsNullOrEmpty(value))return "-";
+        return value[..Math.Min(value.Length,80)].Replace('\t',' ').Replace('\r',' ').Replace('\n',' ');
+    }
+    private static void XYZ(StringBuilder b,Vector3 v)=>b.Append(CultureInfo.InvariantCulture,$"\t{v.x:F1}\t{v.y:F1}\t{v.z:F1}");
+
+    static partial void Observe(AIPlane ai,string? decision,Pass? pass)
+    {
+        var log=flightLog;
+        if(log==null||log.Closed)return;
+        try
+        {
+            if(ai==null)return;
+            var plane=ai.veh;
+            if(plane==null)return;
+            float now=Time.time;
+            var state=ai.planeState;
+            if(!tracks.TryGetValue(plane.Pointer,out var record))
+            {
+                if(!Local(plane))return;
+                tracks[plane.Pointer]=record=new Track{Id=plane.GetInstanceID()};
+            }
+            bool changed=record.State!=state || now<record.Entered;
+            bool follow=ai.followTarget;
+            bool toggle=record.Follow!=follow;
+            if(!changed&&!toggle)
+            {
+                if(decision==null&&now<record.Next)return;
+                if(decision!=null&&decision==record.Event&&now<record.RepeatAt)return;
+            }
+            if(changed){record.State=state;record.Entered=now;record.Best=float.PositiveInfinity;}
+            if(decision!=null){record.Event=decision;record.RepeatAt=now+.5f;}
+            record.Follow=follow;
+            record.Next=now+(state==FlightState.doingDive?.2f:state==FlightState.preparingDive?.5f:1f);
+            if(pass==null)passes.TryGetValue(ai.Pointer,out pass);
+            var tr=plane.transform;
+            var pos=tr.position;
+            var forward=tr.forward;
+            float heading=Mathf.Atan2(forward.x,forward.z)*Mathf.Rad2Deg;
+            record.Turn=changed?0:record.Turn+Mathf.DeltaAngle(record.Heading,heading);
+            record.Heading=heading;
+            var body=plane.GetRigidbody();
+            var vel=body==null?Vector3.zero:body.GetPointVelocity(body.worldCenterOfMass);
+            var wp=ai.flyTargetPosition;
+            var step=wp-pos;
+            if((wp-record.Waypoint).sqrMagnitude>1){record.Waypoint=wp;record.Best=float.PositiveInfinity;}
+            record.Best=Math.Min(record.Best,step.magnitude);
+            var tag=decision??(changed?"state":toggle?"follow-switch":"sample");
+            if(decision==null&&!changed&&state==FlightState.preparingDive && now-record.Entered>=30)tag="long-approach";
+            int targetId=0;
+            string targetName="-";
+            bool armored=false;
+            var goal=Vector3.one*float.NaN;
+            var target=ai.targetToAttack;
+            // Read only live vehicle/soldier coordinates. Never invoke an
+            // interface method on the cached target after its destruction.
+            if(target!=null)
+            {
+                var v=GroundUnit(target);
+                if(v!=null)
+                {
+                    targetId=v.GetInstanceID();targetName=Field(v.name_id);armored=Armor(v);
+                    goal=v.GetCenterOfUnit();
+                }
+                else if(target.TryCast<Soldier>() is {} soldier && soldier!=null)
+                {
+                    targetId=soldier.GetInstanceID();targetName="soldier";goal=soldier.GetCenterOfUnit();
+                }
+                else targetName="other-or-lost";
+            }
+            var b=new StringBuilder(440);
+            var inv=CultureInfo.InvariantCulture;
+            b.Append(inv,$"{now:F3}\t{Time.frameCount}\t{record.Id}\t{Field(plane.name_id)}\t{Field(plane.GetVehicleFaction())}\t{tag}\t{state}\t{now-record.Entered:F2}\t{pass?.Mode.ToString()??"-"}");
+            b.Append(inv,$"\t{targetId}\t{targetName}\t{armored}\t{follow}\t{ai.nextPlaneFightMode-now:F1}");
+            XYZ(b,pos);
+            b.Append(inv,$"\t{vel.magnitude:F1}\t{vel.y:F1}\t{heading:F1}\t{Mathf.Asin(Mathf.Clamp(forward.y,-1,1))*Mathf.Rad2Deg:F1}\t{plane.throttle:F2}\t{plane._trgtThrust:F2}\t{plane.maxFlyHeight:F0}\t{plane.engineStarted}\t{plane.gear_opened}\t{ai.isPlaneActive}");
+            XYZ(b,wp);
+            b.Append(inv,$"\t{step.magnitude:F1}\t{Mathf.Sqrt(step.x*step.x+step.z*step.z):F1}\t{step.y:F1}\t{Vector3.Angle(forward,step):F1}\t{Vector3.Dot(vel,step.normalized):F1}\t{record.Best:F1}");
+            XYZ(b,goal);
+            b.Append(inv,$"\t{(goal-pos).magnitude:F1}\t{pos.y-goal.y:F1}\t{Vector3.Angle(forward,goal-pos):F1}\t{(plane.bombBay==null?0:plane.CountBombs())}");
+            var gun=plane.seats is {Length:>0}?ai.GetPilotGun():null;
+            if(gun!=null && gun.weapons is {} guns)
+            {
+                b.Append(inv,$"\t{gun.selectedWeapon_id}\t{gun.pressTriggerRequest}\t");
+                for(int i=0;i<guns.Length;i++)
+                {
+                    var weapon=guns[i];
+                    if(i!=0)b.Append(',');
+                    if(weapon==null){b.Append('-');continue;}
+                    var rack=P51Volley.ForWeapon(weapon);
+                    if(rack!=null)b.Append(Field(rack.Spec.Weapon)).Append('=');
+                    b.Append(weapon.loadedAmmoCount);
+                }
+            }
+            else b.Append("\t-\t-\t-");
+            if(pass?.Run is {} run)run.AppendStatus(b,pos,vel,goal);
+            else b.Append("\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-");
+            b.Append(inv,$"\t{Math.Max(0,ai.exitDiveEndTime-now):F2}\t{record.Turn:F1}");
+            log.Write(b.ToString(),decision is "first-shot" or "last-shot" or "unsafe" or "exit-dive" or "rocket abort");
+            if(log.Closed)Plugin.Logger.LogWarning("Aircraft trace capacity reached. Recording stopped.");
+        }
+        catch(Exception e)
+        {
+            if(e is IOException or UnauthorizedAccessException)log.Finish("writer-error");
+            if(!traceWarned){traceWarned=true;Plugin.Logger.LogWarning("Aircraft trace sample failed: "+e);}
+        }
+    }
+    internal sealed partial class RocketRun
+    {
+        private string gate="staging",previousGate="-";
+        private int launchRequests;
+        partial void Gate(string reason)
+        {
+            if(reason=="request")launchRequests++;
+            if(reason!=gate){previousGate=gate;gate=reason;}
+        }
+        internal void AppendStatus(StringBuilder b,Vector3 pos,Vector3 vel,Vector3 goal)
+        {
+            float eta=vel.y< -1?(pos.y-(armor?goal.y:locked.y)-Plan.Height)/-vel.y:float.NaN;
+            b.Append(CultureInfo.InvariantCulture,$"\t{profile.Id}\t{Plan.Angle:F0}\t{Plan.Speed:F1}\t{Plan.Height:F1}\t{Plan.Range:F1}\t{Plan.Floor:F1}\t{eta:F2}\t{rail}\t{miss:F2}\t{Tolerance:F1}\t{request}\t{salvo.Fired}\t{gate}");
+            b.Append(CultureInfo.InvariantCulture,$"\t{previousGate}\t{Plan.Floor+Math.Max(15,-vel.y*.45f):F1}\t{launchRequests}");
+        }
+    }
+}
+#endif

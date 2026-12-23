@@ -1,0 +1,14 @@
+*
+!/.gitignore
+!/ERRFO/
+!/ERRFO/source/
+!/ERRFO/source/*.cs
+!/ERRFO/source/ERRFO.csproj
+!/ERRFO-ArmorViewer/
+!/ERRFO-ArmorViewer/source/
+!/ERRFO-ArmorViewer/source/*.cs
+!/ERRFO-ArmorViewer/tools/
+!/ERRFO-ArmorViewer/tools/viewer.hlsl
+!/ERRFO-ArmorViewer/tools/build_shader.py
+!/PluginDeployment/
+!/PluginDeployment/PluginFiles.targets

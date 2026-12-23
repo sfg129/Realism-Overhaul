@@ -1,0 +1,56 @@
+namespace ERRFO;
+
+// Known original definitions provide a fallback before their prefabs have loaded.
+internal static class InfantryAmmoDefinitions
+{
+    internal static readonly HashSet<string> Radios = new(StringComparer.Ordinal) {
+        "rus_infantry_radio_1",
+        "fr_infantry_radio_1",
+        "us_infantry_radio_1",
+        "jap_snlf_radio_1",
+        "jap_infantry_radio_1",
+        "eng_infantry_radio_1",
+        "usa_infantry_radio_rifle_2",
+        "rus_infantry_radio_2",
+        "rus_infantry_radio_svt",
+        "usa_infantry_radio_pto_1",
+        "eng_infantry_radio_africa_1",
+        "ger_infantry_radio_2",
+        "ger_paratrooper_gear_radio",
+        "rus_infantry_radio_smg",
+        "usa_infantry_radio_rifle_1",
+        "usa_infantry_radio_rifle_late",
+        "eng_infantry_radio_lw_1",
+        "ger_infantry_radio_1",
+        "ger_dak_radio_2",
+        "ger_dak_radio_1",
+        "ita_infantry_radio_1",
+        "eng_paratrooper_radio_1_blanco",
+        "usa_infantry_radio_late",
+        "us_marine_gear_radio",
+        "eng_paratrooper_radio_1",
+        "grk_infantry_radio_1",
+    };
+    internal static readonly Dictionary<string, int> Capacities = new(StringComparer.Ordinal) {
+        ["carbine_mag10"] = 15,
+        ["thompson_mag20"] = 20,
+        ["thompson_eng_mag20"] = 20,
+        ["thompson_mag30"] = 30,
+        ["thompson_eng_mag50"] = 50,
+        ["m3gg_mag30"] = 30,
+        ["stenmk2_mag32"] = 32,
+        ["ppsh41_mag71"] = 71,
+        ["ppsh41_mag30"] = 35,
+        ["pps42_mag35"] = 35,
+        ["pps43_mag35"] = 35,
+        ["dp28_mag49"] = 47,
+        ["bren_mag30"] = 30,
+        ["bar_mag20"] = 20,
+        ["johnson_lmg_mag25"] = 20,
+        ["zb26_mag20"] = 20,
+        ["fm_24_29_mag25"] = 25,
+        ["mp40_mag32"] = 32,
+        ["fg42_mag20"] = 20,
+        ["sig20_mag50"] = 50,
+    };
+}

@@ -1,0 +1,7 @@
+<Project>
+  <!-- Keep CLR and BepInEx identities for old dependencies and reflection clients. -->
+  <Target Name="StageNamedPlugin" AfterTargets="Build" Condition="'$(Configuration)'=='Release'">
+    <Copy SourceFiles="$(TargetPath)" DestinationFiles="$(MSBuildProjectDirectory)/../$(PluginStage)BepInEx/plugins/$(PluginFile)/$(PluginFile).dll" SkipUnchangedFiles="true" />
+    <Copy Condition="'$(PluginFlatCopy)'=='true'" SourceFiles="$(TargetPath)" DestinationFiles="$(MSBuildProjectDirectory)/../$(PluginFile).dll" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

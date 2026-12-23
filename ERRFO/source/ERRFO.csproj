@@ -1,0 +1,215 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+
+    <TargetFramework>net6.0</TargetFramework><NuGetAudit>false</NuGetAudit>
+
+    <LangVersion>10</LangVersion>
+
+    <Nullable>enable</Nullable>
+
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+
+    <ImplicitUsings>enable</ImplicitUsings>
+
+    <AssemblyName>er2realismfixesnoverhaul</AssemblyName>
+
+    <RootNamespace>ERRFO</RootNamespace>
+
+    <Version>1.33.281</Version>
+
+    <GameDir Condition="'$(GameDir)' == ''">D:\steam\steamapps\common\Easy Red 2</GameDir>
+
+    <EnableDefaultItems>true</EnableDefaultItems>
+    <DefineConstants>$(DefineConstants);BUILTIN_VIEWER</DefineConstants>
+    <!-- Opt-in local build only. Never stage diagnostics via the Release target. -->
+    <DefineConstants Condition="'$(Configuration)'=='FlightTrace'">$(DefineConstants);AIR_DECISIONS</DefineConstants>
+    <Optimize Condition="'$(Configuration)'=='FlightTrace'">true</Optimize>
+
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="../../ERRFO-ArmorViewer/source/*.cs" Link="ArmorViewer/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../ERRFO-ArmorViewer/source/armor-viewer.bundle" LogicalName="ArmorViewer.Shaders" />
+
+    <EmbeddedResource Include="RoofGunSurfaceGeometry.json" LogicalName="ERRFO.RoofGunSurfaceGeometry.json" />
+    <EmbeddedResource Include="M4RingSurfaceGeometry.json" LogicalName="ERRFO.M4RingSurfaceGeometry.json" />
+    <EmbeddedResource Include="SurfaceArmorHatchHardware.json" LogicalName="ERRFO.SurfaceArmorHatchHardware.json" />
+
+    <!-- Legacy independent wheel traversal stays excluded; current end-wheel tags reuse fitted queries. -->
+
+    <Compile Remove="GroundTrackLayers.cs" />
+
+    <EmbeddedResource Include="GroundTrackGeometry.gz" LogicalName="ERRFO.GroundTrackGeometry" />
+
+    <EmbeddedResource Include="HalfTrackBeltGeometry.gz" LogicalName="ERRFO.HalfTrackBeltGeometry" />
+
+    <EmbeddedResource Include="StuartRoofAssets/*.gz" LogicalName="ERRFO.%(Filename)" WithCulture="false" />
+
+    <EmbeddedResource Include="StuartRoofAssets/*.jpg;StuartRoofAssets/StuartRoofLayouts.json" LogicalName="ERRFO.%(Filename)%(Extension)" WithCulture="false" />
+
+    <EmbeddedResource Include="GermanRoofAssets/*.gz" LogicalName="ERRFO.%(Filename)" WithCulture="false" />
+
+    <EmbeddedResource Include="GermanRoofAssets/GermanRoofLayouts.json" LogicalName="ERRFO.GermanRoofLayouts.json" />
+
+    <EmbeddedResource Include="GermanRoofAssets/GermanRoofMount.jpg" LogicalName="ERRFO.GermanRoofMount.jpg" />
+
+    <EmbeddedResource Include="ShermanPedestal.gz" LogicalName="ERRFO.ShermanPedestal" />
+
+    <EmbeddedResource Include="Is2CupolaCollision.bin" LogicalName="ERRFO.Is2CupolaCollision" />
+
+    <EmbeddedResource Include="FixedGunBeltSurfaces.gz" LogicalName="ERRFO.FixedGunBeltSurfaces" />
+
+    <EmbeddedResource Include="VehicleRoofDetails.gz" LogicalName="ERRFO.VehicleRoofDetails" />
+
+    <EmbeddedResource Include="FittedDebrisGeometry.gz" LogicalName="ERRFO.FittedDebrisGeometry" />
+
+    <EmbeddedResource Include="RoofMountCollision.gz" LogicalName="ERRFO.RoofMountCollision" />
+
+    <EmbeddedResource Include="DshkHatch*.gz" LogicalName="ERRFO.%(Filename)" WithCulture="false" />
+
+    <EmbeddedResource Include="M4Hatches/*.gz" LogicalName="ERRFO.%(Filename)" WithCulture="false" />
+
+    <EmbeddedResource Include="M4RoofCradle.bin.gz" LogicalName="ERRFO.M4RoofCradle" WithCulture="false" />
+
+    <EmbeddedResource Include="GroundCombatLayouts.json" LogicalName="ERRFO.GroundCombatLayouts.json" />
+
+    <EmbeddedResource Include="AmericanArmorGeometry.json" LogicalName="ERRFO.AmericanArmorGeometry.json" />
+
+    <EmbeddedResource Include="AmericanArmorGroups.json" LogicalName="ERRFO.AmericanArmorGroups.json" />
+
+    <EmbeddedResource Include="SurfaceExteriorGeometry.json" LogicalName="ERRFO.%(Filename)%(Extension)" />
+
+    <EmbeddedResource Include="M5RoofMountGeometry.json" LogicalName="ERRFO.M5RoofMountGeometry.json" />
+
+    <EmbeddedResource Include="T34VolumeGeometry.json;T34VolumeLayout.json;T34VolumeColors.json" LogicalName="ERRFO.%(Filename)%(Extension)" />
+
+    <EmbeddedResource Include="SurfaceArmorGeometry.json;SurfaceArmorHatches.json" LogicalName="ERRFO.%(Filename)%(Extension)" />
+
+    <EmbeddedResource Include="SovietVolumeGeometry.gz" LogicalName="ERRFO.SovietVolumeGeometry" />
+
+    <EmbeddedResource Include="StzAppliqueVisual.json" LogicalName="ERRFO.StzAppliqueVisual.json" />
+
+    <EmbeddedResource Include="SovietVolumeColors.json" LogicalName="ERRFO.SovietVolumeColors.json" />
+
+    <EmbeddedResource Include="SovietSurfaceScope.json" LogicalName="ERRFO.%(Filename)%(Extension)" />
+
+    <EmbeddedResource Include="SovietSurfaceArmorGeometry.gz;SovietSurfaceExteriorGeometry.gz" LogicalName="ERRFO.%(Filename)" />
+
+    <EmbeddedResource Include="USSurfaceScope.json;USVolumeColors.json" LogicalName="ERRFO.%(Filename)%(Extension)" />
+
+    <EmbeddedResource Include="USAdditionalSurfaceScope.json;BritishSurfaceScope.json;JapaneseSurfaceScope.json;FrenchSurfaceScope.json;ItHuSurfaceScope.json" LogicalName="ERRFO.%(Filename)%(Extension)" />
+
+    <EmbeddedResource Include="USAdditionalSurfaceArmorGeometry.gz;USAdditionalSurfaceExteriorGeometry.gz" LogicalName="ERRFO.%(Filename)" />
+
+    <EmbeddedResource Include="GermanSurfaceArmorGeometry.gz;GermanSurfaceExteriorGeometry.gz;GermanVolumeGeometry.gz" LogicalName="ERRFO.%(Filename)" />
+
+    <EmbeddedResource Include="GermanSurfaceScope.json;GermanVolumeColors.json" LogicalName="ERRFO.%(Filename)%(Extension)" />
+
+    <EmbeddedResource Include="USSurfaceArmorGeometry.gz;USSurfaceExteriorGeometry.gz;USVolumeGeometry.gz" LogicalName="ERRFO.%(Filename)" />
+
+    <EmbeddedResource Include="GroundTireLayouts.json" LogicalName="ERRFO.GroundTireLayouts.json" />
+
+    <EmbeddedResource Include="TyreSurfaceGeometry.gz" LogicalName="ERRFO.TyreSurfaceGeometry" />
+
+    <EmbeddedResource Include="GermanTyreSurfaceGeometry.gz" LogicalName="ERRFO.GermanTyreSurfaceGeometry" />
+
+    <EmbeddedResource Include="GroundVehicleLayouts.json" LogicalName="ERRFO.GroundVehicleLayouts.json" />
+
+    <EmbeddedResource Include="GroundCookoffLayouts.json" LogicalName="ERRFO.GroundCookoffLayouts.json" />
+
+    <EmbeddedResource Include="GroundMuzzleCalibration.json" LogicalName="ERRFO.GroundMuzzleCalibration.json" />
+
+    <EmbeddedResource Include="StuartBowLimits.json" LogicalName="ERRFO.StuartBowLimits.json" />
+
+    <EmbeddedResource Include="FinalAmmoTables.json" LogicalName="ERRFO.FinalAmmoTables.json" />
+
+    <EmbeddedResource Include="ThrowableData.json" LogicalName="ERRFO.ThrowableData.json" />
+
+    <EmbeddedResource Include="AmmoIdentity.json" LogicalName="ERRFO.AmmoIdentity.json" />
+
+    <EmbeddedResource Include="AircraftSourceContracts.json" LogicalName="ERRFO.AircraftSourceContracts.json" />
+
+    <EmbeddedResource Include="AircraftArmorPresets.json" LogicalName="ERRFO.AircraftArmorPresets.json" />
+
+    <Reference Include="$(GameDir)\BepInEx\core\0Harmony.dll" Private="false" />
+
+    <Reference Include="$(GameDir)\BepInEx\core\BepInEx.Core.dll" Private="false" />
+
+    <Reference Include="$(GameDir)\BepInEx\core\BepInEx.Unity.Common.dll" Private="false" />
+
+    <Reference Include="$(GameDir)\BepInEx\core\BepInEx.Unity.IL2CPP.dll" Private="false" />
+
+    <Reference Include="$(GameDir)\BepInEx\core\MonoMod.RuntimeDetour.dll" Private="false" />
+
+    <Reference Include="$(GameDir)\BepInEx\core\Il2CppInterop.Runtime.dll" Private="false" />
+
+    <Reference Include="$(GameDir)\BepInEx\core\Il2CppInterop.Common.dll" Private="false" />
+
+    <Reference Include="$(GameDir)\BepInEx\interop\*.dll" Private="false" />
+
+  </ItemGroup>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  <!-- Per-vehicle geometry pack; source catalogs remain for offline generation. -->
+  <ItemGroup>
+    <EmbeddedResource Remove="GermanRoofAssets/GroundArmorGeometry.gz;GermanRoofAssets/BowMGArmorGeometry.gz;SurfaceArmorGeometry.json;T34VolumeLayout.json;USSurfaceArmorGeometry.gz;SovietSurfaceArmorGeometry.gz;USAdditionalSurfaceArmorGeometry.gz;GermanSurfaceArmorGeometry.gz;AmericanArmorGeometry.json;AmericanArmorGroups.json;GermanRoofAssets/GunArmorGeometry.gz;GermanRoofAssets/ExternalDrumGeometry.gz;GermanRoofAssets/ExteriorArmorGeometry.gz;SurfaceExteriorGeometry.json;USSurfaceExteriorGeometry.gz;SovietSurfaceExteriorGeometry.gz;USAdditionalSurfaceExteriorGeometry.gz;GermanSurfaceExteriorGeometry.gz;T34VolumeGeometry.json;USVolumeGeometry.gz;SovietVolumeGeometry.gz;GermanVolumeGeometry.gz;TyreSurfaceGeometry.gz;GermanTyreSurfaceGeometry.gz;GroundTrackGeometry.gz;HalfTrackBeltGeometry.gz;GermanRoofAssets/GroundArmorQueryGeometry.gz;T34VolumeColors.json;USVolumeColors.json;SovietVolumeColors.json;GermanVolumeColors.json" />
+    <EmbeddedResource Include="VehicleGeometryChunks.bin" LogicalName="ERRFO.VehicleGeometryChunks" />
+    <EmbeddedResource Include="VehicleGeometryIndex.json" LogicalName="ERRFO.VehicleGeometryIndex.json" />
+  </ItemGroup>
+
+  <PropertyGroup><PluginFile>realismoverhaul</PluginFile></PropertyGroup>
+  <Import Project="../../PluginDeployment/PluginFiles.targets" />
+</Project>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
