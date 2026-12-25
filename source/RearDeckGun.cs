@@ -1028,11 +1028,12 @@ public sealed class RearDeckGunnerIK:MonoBehaviour
             if(inside||kneel&&!mount.Stuart){leftGoal=mount.PoseSeat.lefthandIsIK.position;rightGoal=mount.PoseSeat.rightHandIK.position;}
             if(mount.Commander?.Bound==true)
             {
-                // During rising/turning, hands stay beside the torso, then reach
-                // toward the grips. Never pin them overhead during a seat change.
-                float grasp=mount.Commander.Grasp;
-                leftGoal=Vector3.Lerp(body+rotation*new Vector3(-.23f,.06f,.16f),leftGoal,grasp);
-                rightGoal=Vector3.Lerp(body+rotation*new Vector3(.23f,.06f,.16f),rightGoal,grasp);
+                // Lift in the rotating chest frame before blending onto the live grips.
+                float grasp=mount.Commander.Grasp,lift=mount.Commander.Lift;
+                var wrist=new Vector3(.23f-.045f*lift,.06f+.30f*lift,.16f+.13f*lift);
+                rightGoal=Vector3.Lerp(body+rotation*wrist,rightGoal,grasp);
+                wrist.x=-wrist.x;
+                leftGoal=Vector3.Lerp(body+rotation*wrist,leftGoal,grasp);
                 actor.SetIKRotation(AvatarIKGoal.LeftHand,mount.PoseSeat.lefthandIsIK.rotation);
                 actor.SetIKRotation(AvatarIKGoal.RightHand,mount.PoseSeat.rightHandIK.rotation);
                 actor.SetIKRotationWeight(AvatarIKGoal.LeftHand,grasp);actor.SetIKRotationWeight(AvatarIKGoal.RightHand,grasp);

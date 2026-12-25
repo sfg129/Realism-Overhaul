@@ -18,7 +18,7 @@ internal static partial class RebuiltBallistics
         internal Vector3 Origin,Horizontal;
         internal Profile Profile;
         internal double Gravity;
-        internal bool Finished;
+        internal bool Finished,AirGun;
         internal AirRocketProfile? Rocket;
         private AirRocketPath? rocketPath;
         internal float DirectPen;
@@ -36,10 +36,19 @@ internal static partial class RebuiltBallistics
         }
         private Vector3 World(V p)=>new(){x=Origin.x+p.X,y=Origin.y+p.Y,z=Origin.z+p.Z};
         private static Vector3 Unity(V v)=>new(){x=v.X,y=v.Y,z=v.Z};
-        internal void Reset(BulletInstance b,Profile profile,double gravity,IntPtr ammo,AirRocketProfile? rocket,V carrier,bool reflected)
+        internal void Reset(BulletInstance b,Profile profile,double gravity,IntPtr ammo,AirRocketProfile? rocket,V carrier,bool reflected,bool airGun)
         {
             Pointer=ProjectileFrameRead.Id(b);Ammo=ammo;ShotTime=ProjectileFrameRead.TimeOf(b);Origin=b.startPosition;
-            var v=b.startVelocity;double h=Math.Sqrt((double)v.x*v.x+(double)v.z*v.z);
+            var v=b.startVelocity;
+            AirGun=airGun && rocket==null;
+            if(AirGun && !reflected)
+            {
+                // Native dispersion has already rotated the muzzle-relative vector.
+                v=Unity(AirGunMotion.Launch(new V(v.x,v.y,v.z),carrier));
+                b.startVelocity=v;
+                b.curVelocity=v;
+            }
+            double h=Math.Sqrt((double)v.x*v.x+(double)v.z*v.z);
             Horizontal=h>1e-12?new((float)(v.x/h),0,(float)(v.z/h)):Vector3.right;
             Profile=profile;Gravity=gravity;Finished=false;LastHitTime=float.NaN;
             DirectPen=float.NaN;
@@ -70,10 +79,13 @@ internal static partial class RebuiltBallistics
         internal void Slow(float time,float ratio)
         {Path.Slow(float.IsFinite(LastHitTime)?LastHitTime:time,ratio);}
     }
-    internal sealed record Host(TurretGun Gun,Vehicle? Vehicle);
-    internal readonly record struct Launch(Profile? Profile,IntPtr Ammo,Vector3 Position,AirRocketProfile? Rocket=null,V Carrier=default);
+    internal sealed record Host(TurretGun Gun,Vehicle? Vehicle,VehiclePlane? Plane)
+    {
+        internal bool Solved;
+    }
+    internal readonly record struct Launch(Profile? Profile,IntPtr Ammo,Vector3 Position,AirRocketProfile? Rocket=null,V Carrier=default,bool AirGun=false);
     internal readonly record struct Scope(Flight? Flight,float Start,float End);
-    internal readonly record struct Bounce(Profile? Profile,IntPtr Ammo,double Gravity,AirRocketProfile? Rocket);
+    internal readonly record struct Bounce(Profile? Profile,IntPtr Ammo,double Gravity,AirRocketProfile? Rocket,bool AirGun);
     private static readonly Stack<AirRocketPath> rocketPool=new(64);
     private static readonly Dictionary<IntPtr,Host?> hosts=new(1024);
     private const int WarmFlights=1024,MaximumFlights=16384;
@@ -103,7 +115,7 @@ internal static partial class RebuiltBallistics
             h.Patch(AccessTools.DeclaredMethod(typeof(BulletInstance),nameof(BulletInstance.ProcessPosition)),
                 prefix:Hook(nameof(BeforePosition),Priority.First));
             h.Patch(AccessTools.DeclaredMethod(typeof(BulletInstance),nameof(BulletInstance.OnHit)),
-                prefix:Hook(nameof(BeforeHit),Priority.First,first));
+                prefix:Hook(nameof(BeforeHit),Priority.First,first),finalizer:Hook(nameof(EndHit),Priority.Last));
             h.Patch(AccessTools.DeclaredMethod(typeof(BulletInstance),nameof(BulletInstance.TryRichochet)),
                 prefix:Hook(nameof(BeforeBounce),Priority.First,first),finalizer:Hook(nameof(EndBounce)));
             h.Patch(AccessTools.DeclaredMethod(typeof(ProjectilesManager),nameof(ProjectilesManager.Awake)),prefix:Hook(nameof(Clear)));
@@ -113,7 +125,7 @@ internal static partial class RebuiltBallistics
             for(int i=0;i<WarmFlights;i++)pool.Push(new Flight());created=WarmFlights;
             harmony=h;enabled=accepting=true;reported=capacityReported=false;
             Compatibility.Report("RebuiltBallistics","startup","ENABLED",
-                $"exact ammo definitions={definitions.Count}; six private air rockets with inherited velocity; pooled RK4/Hermite; fixed-Cx approximation, not WT Mach curve; mass/speed share final ammo table; infantry M1919 donor excluded");
+                $"exact ammo definitions={definitions.Count}; aircraft guns and six private air rockets inherit point velocity; pooled RK4/Hermite; fixed-Cx approximation, not WT Mach curve; mass/speed share final ammo table; infantry M1919 donor excluded");
         }
         catch{h.UnpatchSelf();Clear();throw;}
     }
@@ -121,16 +133,16 @@ internal static partial class RebuiltBallistics
     {
         if(!enabled||mount==null)return null;
         if(hosts.TryGetValue(mount.Pointer,out var saved))return saved;
-        var vehicle=mount.rootVehicle;
-        Host host=new(mount,vehicle);
-        if(hosts.Count<2048)hosts[mount.Pointer]=host;
+        var vehicle=mount.rootVehicle??mount.GetRootVehicle();
+        Host host=new(mount,vehicle,vehicle!=null?NativeVehicleViews.As<VehiclePlane>(vehicle):null);
+        if(vehicle!=null && hosts.Count<2048)hosts[mount.Pointer]=host;
         return host;
     }
     private static void BeforeShot(Vector3 __0,BulletData __4,out Launch __state)
     {
         __state=launch;launch=default;if(!accepting||__4==null)return;
         // Priority.Last sees the actual mixed-belt round after owner anchors.
-        if(P51Volley.CurrentDispatch is {OnPlane:true,CurrentBarrel:>=0,Spec.AlternatingSingle:true} rack)
+        if(P51Volley.CurrentDispatch is {OnPlane:true,CurrentBarrel:>=0,IsRocket:true} rack)
         {
             try
             {
@@ -151,9 +163,24 @@ internal static partial class RebuiltBallistics
         }
         try
         {
-            var profile=FindProfile(__4);if(profile!=null)launch=new(profile,__4.Pointer,__0);
+            var profile=FindProfile(__4);
+            if(profile!=null)launch=new(profile,__4.Pointer,__0);
+            if(bounce.Profile!=null || State.Impact!=null)return;
+            var dispatch=P51Volley.CurrentDispatch;
+            var mount=AircraftMgGroundImpact.MountedGun;
+            Vehicle? aircraft;
+            if(dispatch!=null && (mount is null || mount.Pointer==dispatch.Gun.Pointer))
+            {
+                if(!dispatch.OnPlane || dispatch.IsRocket)return;
+                aircraft=dispatch.Vehicle;
+            }
+            else aircraft=mount is null?null:Resolve(mount)?.Plane;
+            if(aircraft==null || __4.shellType==ShellType.Rocket || __4.IsFire())return;
+            if(!PointVelocity(aircraft,__0,out var velocity))return;
+            // Unmapped vanilla guns keep gravity without borrowing another belt's drag.
+            launch=new(profile??new Profile(-2,"air-native",0),__4.Pointer,__0,null,velocity,true);
         }
-        catch(Exception e){Fail(IntPtr.Zero,e);}
+        catch(Exception e){WarnAir(e);}
     }
     private static Exception? EndShot(Exception? __exception,Launch __state){launch=__state;return __exception;}
     internal static double Gravity()=>Math.Abs(Physics.gravity.y)*(MatchData.Difficulty is {} d?(float)d.bulletGravityMultiplier:1);
@@ -186,7 +213,8 @@ internal static partial class RebuiltBallistics
                 if(pool.Count==0&&created>=MaximumFlights)
                 {if(!capacityReported){capacityReported=true;Compatibility.Report("RebuiltBallistics","flight capacity","NATIVE_RETAINED",$"{MaximumFlights} concurrent paths exhausted; this new round retains native flight; existing rebuilt paths finish");}return;}
                 if(pool.Count!=0)f=pool.Pop();else{f=new Flight();created++;}
-                f.Reset(__instance,profile.Value,gravity,ammo,reflected?bounce.Rocket:launch.Rocket,launch.Carrier,reflected);
+                f.Reset(__instance,profile.Value,gravity,ammo,reflected?bounce.Rocket:launch.Rocket,launch.Carrier,reflected,
+                    reflected?bounce.AirGun:launch.AirGun);
                 flights[ProjectileFrameRead.Id(__instance)]=f;
             }
             f.DirectPen=float.NaN;
@@ -200,7 +228,30 @@ internal static partial class RebuiltBallistics
         var f=Motion(__instance);if(f==null)return true;
         try{__result=f.Position(__0);return false;}catch(Exception e){Fail(ProjectileFrameRead.Id(__instance),e);return true;}
     }
-    private static void BeforeHit(BulletInstance __instance,ref Vector3 __0,ref float __1,RaycastHit __3)
+    private static void BeforeHit(BulletInstance __instance,ref Vector3 __0,ref float __1,RaycastHit __3,out Vector3? __state)
+    {
+        __state=null;
+        SampleHit(__instance,ref __0,ref __1,__3);
+        if(current.Flight is not { AirGun:true } f || f.Pointer!=ProjectileFrameRead.Id(__instance))return;
+        try
+        {
+            if(!TargetVelocity(__3,out var target))return;
+            var world=__instance.curVelocity;
+            var relative=AirGunMotion.Impact(new V(world.x,world.y,world.z),target);
+            // OnHit and CalculateDamage see relative speed. Armor ray continuation
+            // and the native reflection work on the original world-space ray.
+            __state=world;
+            __instance.curVelocity=new Vector3(relative.X,relative.Y,relative.Z);
+            __1=relative.Length();
+        }
+        catch(Exception e){WarnAir(e);}
+    }
+    private static Exception? EndHit(BulletInstance __instance,Vector3? __state,Exception? __exception)
+    {
+        if(__state is {} world)__instance.curVelocity=world;
+        return __exception;
+    }
+    private static void SampleHit(BulletInstance __instance,ref Vector3 __0,ref float __1,RaycastHit __3)
     {
         var f=current.Flight;if(!enabled||f==null||f.Pointer!=ProjectileFrameRead.Id(__instance))return;
         try
@@ -236,8 +287,10 @@ internal static partial class RebuiltBallistics
         __state=bounce;bounce=default;
         var f=Motion(__instance);if(f!=null&&__3!=null)
         {
-            BeforeHit(__instance,ref __1,ref __2,__4);
-            __0=Vector3.Angle(-__1,__4.normal);bounce=new(f.Profile,__3.Pointer,f.Gravity,f.Rocket);
+            var saved=__instance.curVelocity;
+            SampleHit(__instance,ref __1,ref __2,__4);
+            if(f.AirGun)__instance.curVelocity=saved;
+            __0=Vector3.Angle(-__1,__4.normal);bounce=new(f.Profile,__3.Pointer,f.Gravity,f.Rocket,f.AirGun);
         }
     }
     private static Exception? EndBounce(Exception? __exception,Bounce __state){bounce=__state;return __exception;}

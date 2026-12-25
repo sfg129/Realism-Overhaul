@@ -16,7 +16,7 @@
 
     <RootNamespace>ERRFO</RootNamespace>
 
-    <Version>1.33.281</Version>
+    <Version>1.34.0</Version>
 
     <GameDir Condition="'$(GameDir)' == ''">D:\steam\steamapps\common\Easy Red 2</GameDir>
 

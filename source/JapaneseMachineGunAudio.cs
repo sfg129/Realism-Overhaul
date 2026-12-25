@@ -6,36 +6,38 @@ internal static class JapaneseMachineGunAudio
 {
     internal const int Rpm = 500;
     private static GenericGun? donor;
+    private static SoundOverride.Sounds? bank;
+    private static SoundOverride.Sounds Bank()
+    {
+        if(bank.HasValue)return bank.Value;
+        var g=Donor();
+        var raw=new SoundOverride.Sounds(null,SoundOverride.Original("Type11_Fire_Start",g.fireSound_start),
+            SoundOverride.Original("Type11_Fire_Loop",g.fireSound_loop),SoundOverride.Original("Type11_Fire_End",g.fireSound_tail),
+            null,SoundOverride.Original("Dist_SMG_450RPM_Loop",g.fireSound_distance_loop),
+            SoundOverride.Original("Dist_SMG_450RPM_End",g.fireSound_distance_tail));
+        bank=raw.Protected();
+        SoundOverride.NativeReport(bank.Value.Loop);
+        return bank.Value;
+    }
     private static GenericGun Donor()
     {
         if (donor != null) return donor;
         var gun = ItemsDatabase.GetPropPrefabCached("type11_lmg")?.GetComponent<GenericGun>();
-        if (gun == null || gun.roundPerMinute != Rpm || gun.fireSound_loop == null)
+        if (gun == null || gun.roundPerMinute != Rpm)
             throw new InvalidOperationException("Infantry Type11 audio/500rpm donor unavailable");
         donor = gun; return gun;
     }
     internal static void Apply(TurretWeaponData data)
     {
-        var gun = Donor();
-        data.fireSound = gun.fireSound;
-        data.fireSound_start = gun.fireSound_start;
-        data.fireSound_loop = gun.fireSound_loop;
-        data.fireSound_tail = gun.fireSound_tail;
-        data.fireSound_distance = gun.fireSound_distance;
-        data.fireSound_distance_loop = gun.fireSound_distance_loop;
-        data.fireSound_distance_tail = gun.fireSound_distance_tail;
+        if(!SoundOverride.Enabled)return;
+        try{Bank().Write(data);}
+        catch(Exception e){Compatibility.Error("JapaneseMachineGunAudio","data fallback",e);}
     }
     internal static void Apply(TurretWeapon weapon)
     {
-        var gun = Donor();
-        // Called on initial setup or native data resets, not every cached shot.
-        weapon.fireSound = gun.fireSound;
-        weapon.fireSound_start = gun.fireSound_start;
-        weapon.fireSound_loop = gun.fireSound_loop;
-        weapon.fireSound_tail = gun.fireSound_tail;
-        weapon.fireSound_distance = gun.fireSound_distance;
-        weapon.fireSound_distance_loop = gun.fireSound_distance_loop;
-        weapon.fireSound_distance_tail = gun.fireSound_distance_tail;
+        if(!SoundOverride.Enabled)return;
+        try{Bank().Write(weapon);}
+        catch(Exception e){Compatibility.Error("JapaneseMachineGunAudio","instance fallback",e);}
     }
-    internal static void Clear() { donor = null; }
+    internal static void Clear() { donor = null;bank=null; }
 }

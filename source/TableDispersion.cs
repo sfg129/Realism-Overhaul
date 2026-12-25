@@ -36,6 +36,7 @@ internal static class TableDispersion
         "TWD_mg17_multi" => unit is "PANZERIII" or "PANZERIIIE" or "PANZERIIIF" or "PANZERIIIG" ? .12f : .08f,
         "TWD_mg42_mag" => unit == "PANZERIA" ? .08f : .1f,
         "TWD_75mm_m1" when unit is "M8SCOTT" or "LVTA4" or "M1A175MM" => .15f,
+        "TWD_122mm_m30" => unit == "SU122" ? .1f : .08f,
         "TWD_boys_at_rifle_mag5" => 0.01f,
         "TWD_type97_at_mag7" => 0.04f,
         "TWD_bren_mag30" => 0.06f,
@@ -43,7 +44,7 @@ internal static class TableDispersion
             "ER2_TWD_MGFFM_multi" or "ER2_TWD_MGFF_multi" or "ER2_TWD_MK103_multi" or
             "ER2_TWD_Type99_fixed" or "ER2_TWD_Type99_rear" or "ERRFO_TWD_Ki30_Type89_front" or
             "ERRFO_TWD_Ki30_Type89_rear" or "TWD_100mm_d10s" or "TWD_122mm_d25t" or
-            "TWD_122mm_m30" or "TWD_20mm_36m_belt" or "TWD_30mm_mk108" or
+            "TWD_20mm_36m_belt" or "TWD_30mm_mk108" or
             "TWD_30mm_mk108_multi" or "TWD_57mm_zis2" or "TWD_75mm_43m" or
             "TWD_75mm_l48" or "TWD_76mm_m1" or "TWD_76mm_m7" or
             "TWD_76mm_qf17" or "TWD_85mm_zis53" or "TWD_88mm_AA" or
@@ -64,8 +65,13 @@ internal static class TableDispersion
         "TWD_37mm_ns37" or "TWD_37mm_ns37_mag10" or "TWD_45mm_ns45" or
             "TWD_mg42_belt" => 0.1f,
         "TWD_37mm_bk37" or "TWD_breda38_belt_multi" => 0.12f,
-        "TWD_127_hvar_rocket" or "TWD_127_hvar_rocket_x8" or "TWD_230mm_petard_he" or "TWD_RBS-82Rocket" or
-            "TWD_RP-3Rocket" or "TWD_WGr21Rocket" => 0.15f,
+        "TWD_127_hvar_rocket" when unit=="P51D20M8" => 0.15f,
+        "TWD_230mm_petard_he" => 0.15f,
+        // Independent uniform yaw/pitch in [-a,a] degrees. For CEP radius r
+        // (radians), a² = 2 integral[0,r] acos(cos(r)/cos(x)) dx in rad².
+        "TWD_127_hvar_rocket" or "TWD_127_hvar_rocket_x8" or "TWD_RBS-82Rocket" => 1.436204f, // 20 mrad
+        "TWD_RP-3Rocket" => 2.154329f, // 30 mrad
+        "TWD_WGr21Rocket" => 2.872480f, // 40 mrad
         "TWD_Flak38AA_mag20_multi" or "TWD_Type96AA_mag15_x3" => 0.24f,
         _ => null
     };

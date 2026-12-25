@@ -99,8 +99,6 @@ internal sealed class GermanRoofHardware
         bag=ammoBag!;
         // The bag and feed tray move with the gun, preserving belt alignment at every elevation.
         bag.transform.SetParent(pitch,true);
-        var bagBounds=data[3].bounds;
-        RoofGunArmor.AmmoBox(v,bag.transform,bagBounds.center,bagBounds.size);
         belt=new GermanRoofBelt(pitch,GetBeltMaterial(),v.gameObject.layer);
         if(!RoofGunSurfaces.Install(v,pitch))
         {var steel=M4SplitHatch.Child("ERRFO MG34 receiver steel",pitch);var hit=steel.AddComponent<BoxCollider>();hit.center=new(0,.018f,-.18f);hit.size=new(.10f,.11f,.42f);var part=RoofGunArmor.Armor(v,steel,5,true);GroundLayeredArmor.Add(v,part);ArmorViewerQueries.Register(v,part,true,false);}

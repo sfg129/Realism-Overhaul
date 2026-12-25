@@ -25,7 +25,7 @@ internal static class DestroyerM2View
             PlayerController.currentController?.ControlledCharacter?.Pointer!=unit.Pointer)
         {unit=null;vehicle=null;return;}
         float t=Mathf.Clamp01((Time.time-started)/duration);
-        float angle=Mathf.LerpAngle(from,to,M4CommanderMotion.Ease(0,.68f,t));
+        float angle=Mathf.LerpAngle(from,to,TankDestroyerM2.TurnAt(t));
         var hull=Vector3.ProjectOnPlane(vehicle.transform.forward,Vector3.up);
         var target=Quaternion.AngleAxis(angle,Vector3.up)*hull;
         float delta=Vector3.SignedAngle(Vector3.ProjectOnPlane(result*Vector3.forward,Vector3.up),target,Vector3.up);

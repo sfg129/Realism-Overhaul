@@ -10,7 +10,7 @@ namespace ERRFO;
 // Track the replacement projectile without mutating shared ammunition data.
 internal static class ProjectileRicochetFuse
 {
-    internal const float ApheDelay = .05f,Rbs82Delay = .04f;
+    internal const float ApheDelay = .04f,Rbs82Delay = .04f;
     private const float NativeSpeedRetention = .5f;
     private readonly record struct Fuse(float Deadline, BulletData OriginalData, bool DelayedOnStop, Vector3? Contact = null, float Remaining = -1, AirImpactSource Air = default);
     private readonly record struct Flight(float ShotTime, float PenetrationScale, float PreviousDistance, Fuse? Fuse, float InitialSpeed, bool M1 = false);
@@ -47,7 +47,7 @@ internal static class ProjectileRicochetFuse
                     prefix: new HarmonyMethod(typeof(ProjectileRicochetFuse), nameof(BeforeShot)),
                     finalizer: new HarmonyMethod(typeof(ProjectileRicochetFuse), nameof(EndShot)));
             h.Patch(AccessTools.DeclaredMethod(typeof(BulletData), nameof(BulletData.BulletCanRicochet)),
-                postfix: new HarmonyMethod(typeof(ProjectileRicochetFuse), nameof(AllowAphe)));
+                postfix: new HarmonyMethod(typeof(ProjectileRicochetFuse), nameof(RicochetEligibility)));
             h.Patch(AccessTools.DeclaredMethod(typeof(BulletInstance), nameof(BulletInstance.TryRichochet)),
                 prefix: new HarmonyMethod(typeof(ProjectileRicochetFuse), nameof(BeforeBounce)),
                 postfix: new HarmonyMethod(typeof(ProjectileRicochetFuse), nameof(AfterBounce)),
@@ -86,9 +86,15 @@ internal static class ProjectileRicochetFuse
     private static Exception? EndShot(Exception? __exception,Launch __state)
     { launch=__state; return __exception; }
 
-    private static void AllowAphe(BulletData __instance, ref bool __result)
+    private static void RicochetEligibility(BulletData __instance, ref bool __result)
     {
-        if (enabled && !__result && __instance.shellType is ShellType.APHE or ShellType.HE or ShellType.HEAT) __result = true;
+        if (!enabled) return;
+        __result = __instance.shellType switch
+        {
+            ShellType.HE => false,
+            ShellType.APHE or ShellType.HEAT => true,
+            _ => __result
+        };
     }
 
     private static bool Find(BulletInstance bullet, out Flight flight)
@@ -105,22 +111,40 @@ internal static class ProjectileRicochetFuse
     {
         __state = current; current = default;
         if (!enabled || __3 == null) return true;
-        if(!__instance.canRicochet)return false;
+        if(!__instance.canRicochet || __3.shellType==ShellType.HE)return false;
         if(impact.Projectile==ProjectileFrameRead.Id(__instance)&&impact.ExplosiveTested)return false;
         bool continued=Find(__instance,out var prior);
         float initial=continued?prior.InitialSpeed:__instance.startVelocity.magnitude;
         if(initial>0&&__2<initial*.6f)return false;
-        var part=__4.collider?.GetComponentInParent<VehicleDamagablePart>();
-        if(part!=null&&part.armorThickness>0)
+        var collider=__4.collider;
+        var part=collider?.GetComponentInParent<VehicleDamagablePart>();
+        // Unarmored vehicle colliders can belong to the vehicle root directly.
+        if((__3.shellType is ShellType.AP or ShellType.APHE) && part==null &&
+           (collider==null || collider.GetComponentInParent<Vehicle>()==null || collider.GetComponentInParent<Soldier>()!=null))
+        {
+            float chance=RicochetRules.WorldApChance(__0);
+            if(chance<=0f || UnityEngine.Random.value>=chance)return false;
+            __0=90f; // The common curve already rolled. Keep native reflection.
+        }
+        else if(part!=null&&part.armorThickness>0)
         {
             if(!overmatch.TryGetValue(__3.Pointer,out var preset))
                 overmatch[__3.Pointer]=preset=(__3,__3.caliber/6f);
             float thickness=part.armorThickness;
             if(T34VolumeArmor.TryNormal(part,__4.point,__4.normal,out float localSteel))thickness=localSteel;
             if(thickness<=preset.Thickness)return false;
+            if ((__3.shellType is ShellType.AP or ShellType.APHE) && __3.caliber >= 20f &&
+                FinalAmmoTables.Find(__3, out var rule) && rule.LowAngle is { } profile &&
+                FinalAmmoTables.BoundAmmoIdByPointer(__3.Pointer) is not ("er2_air_rbs82_ap" or "er2_air_rp3_sap83"))
+            {
+                float chance = profile.Ricochet.Chance(__0, __3.caliber / thickness);
+                if (chance <= 0f || (chance < 1f && UnityEngine.Random.value >= chance)) return false;
+                // Avoid a second roll against the native angle gate. Reflection uses the original hit normal.
+                __0 = 90f;
+            }
         }
         float angle=__0;
-        if(__3.shellType is ShellType.HE or ShellType.HEAT)
+        if(__3.shellType==ShellType.HEAT)
         {
             float chance=RicochetRules.ExplosiveChance(__3.shellType,angle,prior.M1);
             if(chance<=0)return false;
@@ -208,7 +232,11 @@ internal static class ProjectileRicochetFuse
                 fuse = inherited with { Contact = null };
             else
             {
-                bool aphe=bounce.Data.shellType==ShellType.APHE;
+                // Only a successful vehicle ricochet starts the APHE clock.
+                // Other bounces still carry the velocity/penetration loss. An
+                // already armed projectile keeps its original deadline above.
+                bool aphe=bounce.Data.shellType==ShellType.APHE &&
+                    VehicleRicochetPolicy.HitVehicle(bounce.Hit.collider)!=null;
                 bool shortFuse=RicochetRules.ShortFuse(bounce.Data.shellType,flight.M1);
                 if(aphe||shortFuse||AircraftRocketData.DelayedRicochet(bounce.Data))
                     fuse=new Fuse(Time.time+(shortFuse?RicochetRules.ExplosiveDelay:aphe?ApheDelay:Rbs82Delay),
@@ -238,7 +266,7 @@ internal static class ProjectileRicochetFuse
             Flight flight = default;
             bool continued = flights.Count != 0 && Find(__instance, out flight);
             impact = new Impact(ProjectileFrameRead.Id(__instance), continued ? flight.PenetrationScale : 1f, flight.PreviousDistance);
-            if(__2.shellType is ShellType.HE or ShellType.HEAT)
+            if(__2.shellType==ShellType.HEAT)
             {
                 float angle=Vector3.Angle(-__0,__3.normal);
                 if(__instance.TryRichochet(angle,__0,__1,__2,__3,__instance.tracerInstance,__instance.use_tracer))
@@ -246,7 +274,7 @@ internal static class ProjectileRicochetFuse
                     // AP reaches the stock OnHit ricochet-visual branch. Our
                     // early HEAT bounce skips OnHit, so emit that visual here.
                     // This is a pooled particle effect, never a HEAT explosion.
-                    if(__2.shellType==ShellType.HEAT)HeatBounceEffect(__2,__3);
+                    HeatBounceEffect(__2,__3);
                     return false;
                 }
                 impact=impact with{ExplosiveTested=true};

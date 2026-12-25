@@ -32,6 +32,15 @@ internal static class GroundCombatAI
     }
     private static readonly Dictionary<string,string> layouts=new(StringComparer.Ordinal);
     private static readonly Dictionary<IntPtr,(int Seed,string Kind)> kinds=new();
+    // One start per hull, shared by normal and single-track pivots. Target
+    // changes and a replacement AI driver must not refresh this timer.
+    private static readonly Dictionary<IntPtr,(int Seed,float Until)> turns=new();
+    internal static bool RequestTurn(IntPtr hull,int seed,float now)
+    {
+        if(turns.TryGetValue(hull,out var last)&&last.Seed==seed&&now<last.Until)return false;
+        turns[hull]=(seed,now+12f);
+        return true;
+    }
     private static readonly Dictionary<IntPtr,State> states=new();
     private static readonly HashSet<IntPtr> ignored=new();
     private static readonly Dictionary<IntPtr,State> targetOwners=new();
@@ -54,7 +63,7 @@ internal static class GroundCombatAI
     // existing vehicle; its short native OnDestroy body must stay unpatched.
     internal static void ForgetVehicle(IntPtr pointer)
     {
-        kinds.Remove(pointer);ignored.Remove(pointer);
+        turns.Remove(pointer);kinds.Remove(pointer);ignored.Remove(pointer);
         if(states.Remove(pointer,out var state)&&state.TargetControllerPtr!=IntPtr.Zero)
         {
             targetOwners.Remove(state.TargetControllerPtr);
@@ -70,7 +79,7 @@ internal static class GroundCombatAI
         Compatibility.Report("GroundCombatAI","TimedMovementEnabled",Enabled?"ENABLED":"DISABLED","config;timed combat movement only");
         if(Enabled)Compatibility.Report("GroundCombatAI","startup","APPLIED","tracked chassis only;visible armored target;hull40/30deg;stop8-16s;stop/move75/25;attacker inside assigned objective stop/move25/75;defender inside assigned objective stop/move90/10;move6-18s;native navigation and damage priority");
     }
-    internal static void Shutdown(){Ready=false;states.Clear();targetOwners.Clear();ignored.Clear();kinds.Clear();}
+    internal static void Shutdown(){Ready=false;turns.Clear();states.Clear();targetOwners.Clear();ignored.Clear();kinds.Clear();}
     internal static bool Holding(AIVehicle ai)=>Ready && Enabled && ai.veh is {} v && states.TryGetValue(v.Pointer,out var s)
         && s.Controller==ai.Pointer && s.Seed==v.randomSeed && !s.Failed && s.Holding && Time.time<=s.HoldingUntil
         && s.Target!=null&&Time.time-s.TargetObservedAt<=GroundCombatPolicy.TargetLease(s.TargetRefreshInterval)
@@ -118,7 +127,32 @@ internal static class GroundCombatAI
         if(Kind(target) is not ("tracked" or "armoured_wheeled" or "halftrack")){reason="native-no-armored-target";return null;}
         return target;
     }
-    private static bool Route(AIVehicle ai)=>ai.destinationActive&&(ai.path?.NodesCount??0)>0;
+    // The interop return type of get_path changed from A.d to CPathData.
+    // Bind once against the loaded assembly and keep reflection off the AI tick.
+    private static class PathAccess
+    {
+        internal static readonly Func<AIVehicle,bool> HasNodes=Bind();
+
+        private static Func<AIVehicle,bool> Bind()
+        {
+            var path=typeof(AIVehicle).GetProperty("path")?.GetMethod
+                ??throw new MissingMemberException(nameof(AIVehicle),"path");
+            var count=path.ReturnType.GetProperty("NodesCount")?.GetMethod
+                ??throw new MissingMemberException(path.ReturnType.Name,"NodesCount");
+            return (Func<AIVehicle,bool>)typeof(PathAccess).GetMethod(nameof(Create),
+                System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static)!
+                .MakeGenericMethod(path.ReturnType).Invoke(null,new object[]{path,count})!;
+        }
+
+        private static Func<AIVehicle,bool> Create<T>(System.Reflection.MethodInfo path,
+            System.Reflection.MethodInfo count) where T:class
+        {
+            var getPath=path.CreateDelegate<Func<AIVehicle,T?>>();
+            var getCount=count.CreateDelegate<Func<T,int>>();
+            return ai=>getPath(ai) is {} route && getCount(route)>0;
+        }
+    }
+    private static bool Route(AIVehicle ai)=>ai.destinationActive&&PathAccess.HasNodes(ai);
     private static string NativeReason(StopReason reason)=>reason switch
     {
         StopReason.NotAiDriver=>"native-NotAiDriver",StopReason.Disabled=>"native-Disabled",
@@ -245,9 +279,9 @@ internal static class GroundCombatAI
                 else if(now>=state.Phase.End||state.PathWaitSince>=0&&now-state.PathWaitSince>=8)
                     return Recover(ai,state,"native-path-timeout",now);
             }
-            bool due=!state.Phase.Active || now>=state.Phase.End;
+            bool due=!state.Rotating && (!state.Phase.Active || now>=state.Phase.End);
             if(due)state.LastObjective=ObjectiveRole(ai,v);
-            bool started=state.Phase.Advance(now,due?UnityEngine.Random.value:0,due?UnityEngine.Random.value:0,
+            bool started=!state.Rotating && state.Phase.Advance(now,due?UnityEngine.Random.value:0,due?UnityEngine.Random.value:0,
                 state.LastObjective==GroundCombatPolicy.Objective.Attacking,state.LastObjective==GroundCombatPolicy.Objective.Defending);
             if(started){state.NextPath=now;state.Rotating=false;state.TurnSince=-1;}
             if(state.Phase.Moving)
@@ -276,7 +310,8 @@ internal static class GroundCombatAI
             }
             var dir=state.Target.GetCenterOfUnit()-v.transform.position;
             float angle=ai.GetAngleToward(dir);
-            state.Rotating=GroundCombatPolicy.Rotate(state.Rotating,angle,state.Gun.yAxisBond);
+            state.Rotating=GroundCombatPolicy.Rotate(state.Rotating,angle,state.Gun.yAxisBond)
+                && (state.Rotating || RequestTurn(v.Pointer,state.Seed,now));
             if(state.Rotating)
             {
                 if(state.TurnSince<0)state.TurnSince=now;

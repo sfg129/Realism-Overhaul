@@ -87,7 +87,7 @@ internal static class CannonWeaponExtension
                     // Native wing-gun tube centres: +/-1.493,1.449,2.121.
                     anchor.transform.localPosition=new Vector3(i==0?1.493f:-1.493f,1.449f,2.155f);
                     // Wing muzzles sit 0.882 m below the nose pair. Harmonize
-                    // their vertical firing lines at 150 m and retain native yaw.
+                    // their vertical firing lines at 150 m before setting horizontal convergence.
                     float noseHeight=vehicle.transform.InverseTransformPoint(nose[i].position).y;
                     float correction=Mathf.Atan2(noseHeight-anchor.transform.localPosition.y,150f)*Mathf.Rad2Deg;
                     anchor.transform.rotation=nose[i].rotation*Quaternion.Euler(-correction,0,0);wings[i]=anchor.transform;
@@ -145,7 +145,7 @@ internal static class CannonWeaponExtension
                     // measured from current mesh; 35 mm ahead of outer face.
                     anchor.transform.localPosition=new Vector3(i==0?.44875f:-.44875f,1.7657f,plane is "I15" or "I15 RBS-82"?2.37f:2.47f);
                     // Lower guns are 0.6573 m below the native pair. Match its
-                    // vertical line at 300 m, as on I-16, retaining native yaw/roll.
+                    // vertical line at 300 m before setting horizontal convergence.
                     anchor.transform.rotation=upper[i].rotation*Quaternion.Euler(-.126f,0,0);
                     expanded[2+i]=anchor.transform;
                 }
@@ -194,6 +194,8 @@ internal static class CannonWeaponExtension
                     : plane=="MB-152"?AircraftCannonData.MacWeapon:plane=="BF-109E4"?AircraftCannonData.MgffMWeapon:AircraftCannonData.MgffWeapon;
                 original.data=CloneData(original.data,name,state); AircraftCannonData.Bind(original);
             }
+            // A deferred registration may create the extra guns after MGConvergence.Start.
+            if(state.OwnedMuzzles.Count!=0) AircraftConvergence.Align(gun);
         }
         catch { Restore(gun); CampaignAircraft.Restore(vehicle); throw; }
     }

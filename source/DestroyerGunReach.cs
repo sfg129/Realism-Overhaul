@@ -56,7 +56,23 @@ internal sealed class DestroyerGunReach
         float x=point.X/rx,z=(point.Z-centre)/rz;
         float length=MathF.Sqrt(x*x+z*z);
         if(length>1){x/=length;z/=length;}
-        return new(x*rx,point.Y,centre+z*rz);
+        float lateral=x*rx,depth=centre+z*rz;
+        if(Jackson)
+        {
+            // Inner M36 rim, turret-local metres. It tapers aft even where the
+            // ellipse still admits the pelvis. Reserve space for the shoulder
+            // sweep. Use the same limit in reach tables, stance and IK.
+            float limit=.89f+.27f*depth-.235f-inset;
+            float excess=MathF.Abs(lateral)-limit;
+            if(excess>-.04f)
+            {
+                // Smooth minimum across an 8 cm band so the torso starts moving
+                // inboard before contact and never snaps across the corner.
+                float shift=excess>=.04f?excess:(excess+.04f)*(excess+.04f)/.16f;
+                lateral-=MathF.CopySign(shift,lateral);
+            }
+        }
+        return new(lateral,point.Y,depth);
     }
     private Vector3 Desired(float yaw,float pitch)
     {

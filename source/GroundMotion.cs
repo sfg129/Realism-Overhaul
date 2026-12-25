@@ -173,6 +173,7 @@ internal static class GroundMotion
 		internal readonly Dictionary<IntPtr, Quaternion> FrozenSimpleWheels = new Dictionary<IntPtr, Quaternion>();
 
 		internal bool DamagedAimRotating;
+		internal IntPtr DamagedAimTarget;
 
 		internal float DamagedAimUntil = float.NegativeInfinity;
 
@@ -574,7 +575,7 @@ internal static class GroundMotion
 			}
 			goto IL_019d;
 			IL_018d:
-			Vehicle.PlayDisableSound("vehicle_track_destruct_alt");
+			if(SoundOverride.Enabled)Vehicle.PlayDisableSound("vehicle_track_destruct_alt");
 			goto IL_019d;
 			IL_019d:
 			if (AiThrottleBlocked && !PlayerDriving(this))

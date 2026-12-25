@@ -27,7 +27,7 @@ internal static class SupportBeltPolicy
         new("vickers_ground","7.7mm Vickers K","7.7mm","708cal",744,new[]{0,1},new[]{
             new SupportRound("AP",ShellType.AP,false,10f,new float[]{7f,4f,2f,0f},0f,0,0f,false,false,"impactFX_autocannon",false),
             new SupportRound("IT",ShellType.AP,true,12f,new float[]{5f,3f,0f,0f},0f,0,0f,false,false,"impactFX_autocannon",false) }),
-        new("oerlikon","20mm Oerlikon Mk.II","20mm","Hispano20mm",831,new[]{0,1,0},new[]{
+        new("oerlikon","20mm Oerlikon Mk.II","20mm","Hispano20mm",831,new[]{0,1},new[]{
             new SupportRound("AP-T",ShellType.AP,true,104f,new float[]{38f,23f,14f,5f},0f,0,0f,false,false,"impactFX_autocannon",false),
             new SupportRound("HEF-I",ShellType.HE,false,104f,new float[]{6f},0.8f,6,70f,true,false,"impactFX_autocannon",false) }),
         new("bofors","40mm Bofors L/60","40mm","40mm_bofors_aphe",875,new[]{0,1},new[]{

@@ -159,9 +159,10 @@ internal static class Type311Unload
     }
 }
 
-[HarmonyPatch(typeof(PropData),nameof(PropData.A),new Type[0])]
+[HarmonyPatch]
 internal static class Type3StripName
 {
+    private static System.Reflection.MethodBase TargetMethod()=>AircraftVariantPropName.ResolveName();
     private static void Postfix(PropData __instance,ref string __result)
     {
         if (Language.currentlanguage is not (Languages.ChineseSimplified or Languages.ChineseTraditional) ||

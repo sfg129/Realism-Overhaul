@@ -5,11 +5,12 @@ namespace ERRFO;
 
 internal static class GroundAutocannonAudio
 {
-    private sealed record Bank(AudioClip Near, AudioClip Far, AudioClip? Start);
+    private sealed record Bank(AudioClip Near, AudioClip Far, AudioClip? Start, AudioClip? Tail, AudioClip? FarTail);
     private static readonly Dictionary<(string Weapon, int Rpm, int Barrels), Bank> banks = new();
     private static readonly HashSet<(string Weapon, int Rpm, int Barrels)> failed = new();
     internal static void Apply(TurretWeapon weapon)
     {
+        if(!SoundOverride.Enabled)return;
         var data = weapon.data;
         if (data == null || !GroundAutocannonPcm.Matches(data.name, weapon.roundPerMinute)) return;
         // One combined recording serves the entire quad. Reapply from the
@@ -27,7 +28,8 @@ internal static class GroundAutocannonAudio
                 bool type96 = data.name == "TWD_Type96AA_mag15_x3";
                 string nearName = type96 ? "Type96AA_Fire_Loop" : multi ? "FLAK38_Fire_Loop_Multi" : "FLAK38_Fire_Loop";
                 string farName = type96 ? "Dist_Type96AA_300RPM_Loop" : "Dist_Flak38_440RPM_Loop";
-                var near = data.fireSound_loop; var far = data.fireSound_distance_loop;
+                var original=SoundOverride.Native(weapon);
+                var near = original.Loop; var far = original.FarLoop;
                 if (near == null || far == null || near.name != nearName || far.name != farName)
                     throw new CompatibilityMismatchException("Native cannon recording changed; retaining current audio");
                 float expectedNear = type96 ? 1.00002f : multi ? .805708f : 1.229479f;
@@ -42,11 +44,10 @@ internal static class GroundAutocannonAudio
                 float nearSeconds = type96 ? 5 * 60f / loopRpm : multi ? near.length / 1.15f : 9 * 60f / key.Item2;
                 float farSeconds = type96 ? 6 * 60f / loopRpm : multi ? far.length / 1.15f : 9 * 60f / key.Item2;
                 var n = Make(near, nearSeconds, made, multi); var f = Make(far, farSeconds, made);
-                AudioClip? start = data.fireSound_start == null ? null : Make(data.fireSound_start,
-                    data.fireSound_start.length * nearSeconds / near.length, made, multi);
-                foreach (var tail in new[] { data.fireSound_tail, data.fireSound_distance_tail })
-                    if (tail != null) AircraftAudioLifetime.RetainSource(tail);
-                bank = new(n, f, start); banks.Add(key, bank);
+                AudioClip? start = original.Start == null ? null : Make(original.Start,
+                    original.Start.length * nearSeconds / near.length, made, multi);
+                bank = new(n, f, start, SoundOverride.Optional(original.End), SoundOverride.Optional(original.FarEnd)); banks.Add(key, bank);
+                SoundOverride.NativeReport(n);
                 Compatibility.Report("GroundCannonAudio", data.name, "APPLIED", $"rpm={key.Item2};barrels={barrels};loopRpm={loopRpm};near={nearSeconds:F4}s;far={farSeconds:F4}s;whole recording;native tails");
             }
             catch (Exception e)
@@ -57,7 +58,7 @@ internal static class GroundAutocannonAudio
         }
         if (weapon.fireSound_loop?.Pointer == bank.Near.Pointer && weapon.fireSound_distance_loop?.Pointer == bank.Far.Pointer) return;
         weapon.fireSound_loop = bank.Near; weapon.fireSound_distance_loop = bank.Far; weapon.fireSound_start = bank.Start;
-        weapon.fireSound_tail = data.fireSound_tail; weapon.fireSound_distance_tail = data.fireSound_distance_tail;
+        weapon.fireSound_tail = bank.Tail; weapon.fireSound_distance_tail = bank.FarTail;
     }
     private static AudioClip Make(AudioClip source, float seconds, List<AudioClip> made, bool quadNear = false)
     {

@@ -17,8 +17,7 @@ internal static class AircraftRearAccuracy
         var plane=gun.GetRootVehicle() is {} rv ? NativeVehicleViews.As<VehiclePlane>(rv) : null;
         if(plane==null)return false;
         if(plane.GetPilotTurret()?.Pointer==gun.Pointer)
-            result=AircraftPursuitPolicy.PilotError(result,GroundCombatAccuracy.MountedBase(mode,difficulty),
-                AircraftGroundAttack.AirEngaged(plane.Pointer,gun.Pointer));
+            result=AircraftPursuitPolicy.PilotError(result,GroundCombatAccuracy.MountedBase(mode,difficulty));
         else if(mode==Mode.mg)
             result=Scale(result,mode,difficulty,AircraftVolleyPolicy.CanonicalPlane(plane.name_id)=="G3M");
         else return false;

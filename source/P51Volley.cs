@@ -117,7 +117,7 @@ internal static partial class P51Volley
                     HmgBelt.Prepare(state);
                     AircraftAmmoBelt.Prepare(state);
                     SupportBelt.Prepare(state);
-                    if (spec.SoundFamily == "HeavySingle")
+                    if (SoundOverride.Enabled && spec.SoundFamily == "HeavySingle")
                     {
                         try { AircraftAudioAssets.Prepare(weapon, spec); }
                         catch(Exception soundError) { Plugin.Logger.LogWarning("Single-shot audio preparation deferred; firing/ammo settings retained: " + soundError.Message); }
@@ -167,7 +167,7 @@ internal static partial class P51Volley
             AircraftAmmoBelt.Prepare(state);
             SupportBelt.Prepare(state);
             if (state.Vehicle != null) P51Ammo.CleanupInventory(state.Vehicle);
-            if (state.Spec.SoundFamily == "HeavySingle")
+            if (SoundOverride.Enabled && state.Spec.SoundFamily == "HeavySingle")
             {
                 try { AircraftAudioAssets.Prepare(__instance, state.Spec); }
                 catch (Exception soundError) { Plugin.Logger.LogWarning("Single-shot audio rebinding deferred; firing/ammo retained: " + soundError.Message); }
@@ -293,13 +293,18 @@ internal static partial class P51Volley
                 { weapon.fireFx_instance = state.Effects[barrel]; weapon.fireFx_loaded = true; }
                 try
                 {
-                    __instance.audioSource = state.RocketAudio?.Source(barrel, originalAudio) ?? originalAudio;
+                    if(state.RocketAudio!=null)__instance.audioSource = state.RocketAudio.Source(barrel, originalAudio) ?? originalAudio;
                     __instance.Shoot(__0, 1, __2, weapon);
 
-                    if (state.Spec.Integral && !__2 && weapon.loadedAmmoCount == before - 1) {state.Pools.Consume(barrel);}
+                    if (!__2 && weapon.loadedAmmoCount == before-1)
+                    {
+                        if(state.Spec.Integral)state.Pools.Consume(barrel);
+                        if(state.OnPlane && (state.IsRocket || AircraftPursuitPolicy.Single(state.Spec.Weapon)))
+                            AircraftGroundAttack.AirRoundSpent(state,__0);
+                    }
                     if (state.Spec.Integral && !__2) weapon.loadedAmmoCount = (short)state.Pools.Total;
                 }
-                finally { __instance.audioSource = originalAudio; state.Tracers[barrel] = weapon.tracerCount; }
+                finally { if(state.RocketAudio!=null)__instance.audioSource = originalAudio; state.Tracers[barrel] = weapon.tracerCount; }
             }
             // Commit remaining batched sounds after native projectile work.
             state.AudioStart = audioStart;
@@ -316,7 +321,7 @@ internal static partial class P51Volley
         }
         finally
         {
-            __instance.audioSource = originalAudio;
+            if(state.RocketAudio!=null)__instance.audioSource = originalAudio;
             weapon.firePosMulti = original;
             weapon.tracerCount = state.Tracers[0];
             weapon.fireFx_instance = originalFx; weapon.fireFx_loaded = originalFxLoaded;
@@ -458,6 +463,10 @@ internal static partial class P51Volley
         for (int cycle = 0; cycle < 4 && P51VolleyPolicy.Due(now, state.NextVolley); cycle++)
         {
             if (state.Wing?.HasPending == true) break;
+            // The previous iteration may already have consumed the one
+            // permitted heavy round, even if several periods are overdue.
+            if(cycle>0 && state.OnPlane && !state.PendingFake && AircraftPursuitPolicy.Single(state.Spec.Weapon) &&
+               !AircraftGroundAttack.AllowAirShot(state.Vehicle!.Pointer,state.Gun,state.Weapon,state.PendingShooter,now))break;
             int[] active = state.Available(state.PendingFake);
             if (active.Length == 0) { state.TriggerActive = false; AircraftAudio.StopWeapon(state.Gun.Pointer, state.Weapon); break; }
             double due = state.NextVolley;
@@ -564,6 +573,8 @@ internal sealed class P51VolleyState
     internal readonly short NativeMax;
     internal readonly TurretWeaponBullet[] NativeAmmos;
     internal readonly bool OnPlane;
+    // Resolved from the live payload, since HVAR and M8 can share a rack.
+    internal float? RocketSpread;
     // NS-37 and BK 3,7 also alternate barrels. Never apply rocket rules to cannons.
     internal bool IsRocket=>OnPlane && Spec.AlternatingSingle && AircraftRocketPolicy.Launcher(Spec.Weapon);
     internal readonly IntPtr RegisteredData;
@@ -630,7 +641,7 @@ internal sealed class P51VolleyState
         Tracers = new short[Spec.Barrels]; Pools = new P51AmmoPools(Spec.Capacities);
         OriginalRpm = weapon.roundPerMinute > 0 ? weapon.roundPerMinute : (weapon.data?.roundPerMinute??1);
         Barrels = weapon.firePosMulti;
-        if (vehicle != null && (AircraftRocketPolicy.SpatialAudio(vehicle.name_id ?? "", Spec.Weapon)
+        if (SoundOverride.Enabled && vehicle != null && (AircraftRocketPolicy.SpatialAudio(vehicle.name_id ?? "", Spec.Weapon)
             || AircraftRocketPolicy.SpatialAudio(vehicle.gameObject.name, Spec.Weapon)))
             RocketAudio = new AircraftRocketAudio(weapon, Barrels);
         if (Barrels.Length != Spec.Barrels) throw new InvalidOperationException("Aircraft barrel count differs from policy");

@@ -13,6 +13,14 @@ internal static class AirDivePolicy
         return bombs&&roll<.5f?DiveMode.Bomb:DiveMode.Rocket;
     }
 
+    // Called once after vehicle priority and gunner resolution. Never roll
+    // again when the current foot contact is replaced or a pilot resumes.
+    internal static bool InfantryStrafe(bool footOnly,bool stores,bool ready,float roll)
+        => footOnly && stores && ready && roll<.75f;
+
+    internal static int StrafeSlot(int machine,int cannon,float roll)
+        => machine<0 ? cannon : cannon<0 || roll<.5f ? machine : cannon;
+
     internal static int Peek(int count,int[] available,int start)
     {
         for(int step=0;step<count;step++)
@@ -29,6 +37,11 @@ internal static class AirDivePolicy
 
     // Reuse scratch storage, never advance the real rail cursor or a live bullet.
     [ThreadStatic] private static AirRocketPath? scratch;
+    // Split the last ray at the intercept so the terrain probe beyond the
+    // target can never count as cover between launcher and target.
+    internal static bool BlocksRocket(float signedDistance,float radius)
+        => signedDistance < -Math.Max(radius,8f);
+
     internal static V PathPoint(float t)=>scratch!.Sample(t).Offset;
 
     // Time of crossing the moving target plane, including carrier velocity and
@@ -67,6 +80,11 @@ internal static class AirDivePolicy
         <.30f=>18, <.44f=>24, <.48f=>30, <.52f=>36,
         <.56f=>42, <.70f=>48, _=>54
     };
+    internal static float DivePower(float speed)=>Math.Clamp(1-(speed-80)*.003f,.85f,1);
+    internal static float DiveSpeed(float speed,float sin,float gravity)
+        =>Math.Clamp(MathF.Sqrt(speed*speed+gravity*750*sin),65,220);
+    internal static float DiveCommand(float power,float planned,float actual)
+        =>Math.Clamp(power+(planned-actual)*.002f,.85f,1);
     internal static Plan? Prepare(AirRocketProfile profile,Rail first,Rail second,float speed,
         float rotation,float nominal,float actualSpeed,float gravity,float? armorRoll=null)
     {
@@ -74,7 +92,7 @@ internal static class AirDivePolicy
         Plan? plan=null;
         float preferred=armorRoll.HasValue?ArmorPreference(armorRoll.Value):Math.Clamp(nominal,24,40);
         // The stock dive commands 70% thrust. Keep at least half its margin to full.
-        float throttle=Math.Clamp(1-(speed-80)*.003f,.85f,1);
+        float throttle=DivePower(speed);
         foreach(float angle in armorRoll.HasValue?armorAngles:angles)
         {
             float pitch=angle*MathF.PI/180;
@@ -83,7 +101,7 @@ internal static class AirDivePolicy
             float floor=AircraftBurstPolicy.ExitHeight(angle,rotation)*.5f;
             // Estimate entry speed from the approach and part of the height loss.
             // Actual point velocities replace it for guidance and the final checks.
-            float v=Math.Clamp(MathF.Sqrt(speed*speed+gravity*750*sin),65,220);
+            float v=DiveSpeed(speed,sin,gravity);
             V Tilt(V a)=>new(a.X,a.Y*cos-a.Z*sin,a.Y*sin+a.Z*cos);
             for(int range=320;range<=640;range+=40)
             {
@@ -111,11 +129,12 @@ internal static class AirDivePolicy
         internal float Next {get;private set;}
         internal bool Done {get;private set;}
         private float gunStart=float.NaN;
-        internal bool Guns(float now,float until)
+        internal bool Guns(float now,float until,bool cannon=false)
         {
-            if(Done||Fired!=0||!(until>0&&until<=1.5f))return false;
+            float window=cannon?1.2f:1.5f;
+            if(Done||Fired!=0||!(until>0&&until<=window))return false;
             if(float.IsNaN(gunStart))gunStart=now;
-            return now-gunStart<1.5f;
+            return now<gunStart+window;
         }
         internal bool Confirm(float now,int before,int after,float cooldown,float deadline)
         {

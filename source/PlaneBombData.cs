@@ -8,11 +8,11 @@ internal static class PlaneBombData
 
     private static readonly Dictionary<string, Rule> Rules = new(StringComparer.Ordinal)
     {
-        ["PlaneBomb30"] = new(3f, 40f, 160f),
-        ["PlaneBomb60"] = new(4f, 60f, 220f),
-        ["PlaneBomb100"] = new(6f, 80f, 300f),
-        ["PlaneBomb250"] = new(8f, 100f, 380f),
-        ["PlaneBomb500"] = new(10f, 120f, 540f),
+        ["PlaneBomb30"] = new(3f, 20f, 140f),
+        ["PlaneBomb60"] = new(4f, 30f, 200f),
+        ["PlaneBomb100"] = new(6f, 40f, 250f),
+        ["PlaneBomb250"] = new(7.5f, 80f, 360f),
+        ["PlaneBomb500"] = new(9f, 100f, 480f),
     };
 
     private static readonly Dictionary<IntPtr, (PlaneBomb Bomb, Rule Original)> saved = new();

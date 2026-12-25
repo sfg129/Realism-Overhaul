@@ -52,7 +52,27 @@ internal sealed class GroundTurretTraverse
         try
         {
             var vehicle = gun.rootVehicle ?? gun.GetRootVehicle();
-            if (vehicle == null || vehicle.TryCast<VehiclePlane>() != null) return;
+            if (vehicle == null) return;
+            var plane = NativeVehicleViews.As<VehiclePlane>(vehicle);
+            if (plane != null || NativeVehicleViews.Is<Glider>(vehicle))
+            {
+                // Only independently crewed defensive mounts. Do not change a
+                // pilot's fixed guns, stores or an unoccupied accessory pivot.
+                if (plane?.GetPilotTurret()?.Pointer == gun.Pointer) return;
+                foreach (var seat in vehicle.seats)
+                {
+                    if (seat == null || seat.isDriver || seat.connectedTurret?.Pointer != gun.Pointer) continue;
+                    string aircraft = AircraftVolleyPolicy.CanonicalPlane(vehicle.gameObject.name);
+                    if (aircraft.Length == 0) aircraft = AircraftVolleyPolicy.CanonicalPlane(vehicle.name_id);
+                    // The enclosed G3M turret retains its native motor on both axes.
+                    if (AircraftDefensiveArc.NativeMotor(aircraft, gun.gameObject.name)) return;
+                    AircraftDefensiveArc.Install(aircraft, vehicle, gun);
+                    gun.rotationSpeed = 90f;
+                    mounts[gun.Pointer] = new(vehicle.Pointer, new(90f, 90f), null);
+                    break;
+                }
+                return;
+            }
             var root = vehicle.gameObject;
             string node = gun.gameObject.Pointer == root.Pointer ? "" : GroundWeaponPolicy.Normalize(gun.name);
             string unit = GroundWeaponPolicy.Normalize(root.name);

@@ -19,13 +19,28 @@ internal static class AircraftAudioAssets
     internal const string HeavyFarPrefab = "assets/er2 assets/prefabs/vehicles/planes/stukag2.prefab";
     internal static void PrepareNativeAA(TurretWeapon weapon)
     {
+        if(!SoundOverride.Enabled)return;
         const string donor = "assets/er2 assets/prefabs/vehicles/planes/p51.prefab";
-        weapon.fireSound_loop = FindLoaded("Multi_M2Browning_Fire_Loop", donor);
-        weapon.fireSound_tail = FindLoaded("M2Browning_Fire_End", donor);
-        weapon.fireSound_distance_loop = FindLoaded("Dist_MG_1100RPM_Loop", donor);
-        weapon.fireSound_distance_tail = FindLoaded("Dist_MG_1100RPM_Tail", donor);
+        var loop=FindLoaded("Multi_M2Browning_Fire_Loop", donor);
+        var tail=FindLoaded("M2Browning_Fire_End", donor);
+        var distant=FindLoaded("Dist_MG_1100RPM_Loop", donor);
+        var end=FindLoaded("Dist_MG_1100RPM_Tail", donor);
+        weapon.fireSound_loop=loop;weapon.fireSound_tail=tail;
+        weapon.fireSound_distance_loop=distant;weapon.fireSound_distance_tail=end;
     }
     internal static void Prepare(TurretWeapon weapon, AircraftVolleySpec spec)
+    {
+        if(!SoundOverride.Enabled || (!spec.AudioEnabled && spec.SoundFamily!="HeavySingle"))return;
+        var old=SoundOverride.Sounds.Read(weapon);
+        try
+        {
+            if(spec.AudioEnabled && spec.SoundFamily is ("JapanMulti" or "JapanSingle" or ""))
+                SoundOverride.Native(weapon).Write(weapon);
+            Bind(weapon,spec);
+        }
+        catch{old.Write(weapon);throw;}
+    }
+    private static void Bind(TurretWeapon weapon, AircraftVolleySpec spec)
     {
         const string planeDonor = "assets/er2 assets/prefabs/vehicles/planes/il-2.prefab";
         if (spec.SoundFamily is "IL2Rifle" or "PV1")
@@ -83,9 +98,10 @@ internal static class AircraftAudioAssets
         else if (spec.SoundFamily == "HeavySingle")
         {
             // Existing clean single shot, no new near attack extraction.
-            weapon.fireSound = FindLoaded("Bofors_Fire_Single", HeavyNearPrefab);
+            weapon.fireSound = SoundOverride.Voice(FindLoaded("Bofors_Fire_Single", HeavyNearPrefab));
             weapon.fireSound_loop = null; weapon.fireSound_start = null; weapon.fireSound_tail = null;
-            weapon.fireSound_distance = FindLoaded("cannon_fire_distance_3", HeavyFarPrefab);
+            weapon.fireSound_distance = SoundOverride.Voice(FindLoaded("cannon_fire_distance_3", HeavyFarPrefab));
+            SoundOverride.NativeReport(weapon.fireSound);
             weapon.fireSound_distance_loop = null; weapon.fireSound_distance_tail = null;
         }
         if (spec.Weapon == "TWD_cal303_belt_x8")
@@ -114,10 +130,9 @@ internal static class AircraftAudioAssets
     internal static AudioClip FindLoaded(string name, string dependency)
     {
         if (sources.TryGetValue(name, out var cached) && cached != null) return cached;
-        AudioClip? Find() => Resources.FindObjectsOfTypeAll<AudioClip>().FirstOrDefault(c => c != null
-            && c.name == name && c.channels > 0 && c.frequency > 0);
+        AudioClip? Find() => Resources.FindObjectsOfTypeAll<AudioClip>().FirstOrDefault(c => SoundOverride.Stock(c,name));
         var found = Find();
-        if (found == null)
+        if (found == null && dependency.Length>0)
             foreach (var bundle in AssetBundle.GetAllLoadedAssetBundles_Native())
             {
                 if (!bundle.Contains(dependency)) continue;
@@ -165,7 +180,7 @@ internal static class AircraftAudioAssets
     private static AudioClip? FindThirty()
     {
         foreach (var clip in Resources.FindObjectsOfTypeAll<AudioClip>())
-            if (clip != null && clip.name == "M1919 Browning_Fire_Loop"
+            if (SoundOverride.Stock(clip,"M1919 Browning_Fire_Loop")
                 && clip.channels == 2 && clip.frequency == 48000 && MathF.Abs(clip.length - .987875f) < .002f)
                 return clip;
         return null;

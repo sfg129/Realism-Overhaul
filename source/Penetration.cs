@@ -64,7 +64,7 @@ internal static class ArmorTypePatch
         copy.penetrationDamage = source.penetrationDamage;
         copy.explosionDamage = source.explosionDamage;
         FinalAmmoTables.Inherit(copy,source,effective);
-        MixedBeltMissVoice.Inherit(copy,source);
+        if(SoundOverride.Enabled)MixedBeltMissVoice.Inherit(copy,source);
         return copy;
     }
 }

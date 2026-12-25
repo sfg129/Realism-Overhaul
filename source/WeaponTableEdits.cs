@@ -33,7 +33,8 @@ internal static class WeaponTableEdits
     private static void Apply(Entry e)
     {
         if(e.Rule.Rpm is float rpm)e.Weapon.roundPerMinute=checked((int)rpm);
-        if(e.Rule.Spread is float spread)e.Weapon.dispersionAngle=spread;
+        if(e.Rule.Spread is float spread)
+            e.Weapon.dispersionAngle=P51Volley.ForWeapon(e.Weapon)?.RocketSpread ?? spread;
         if(e.Rule.Reload is float reload)e.Weapon.reloadTime=reload;
         // Every autocannon audio bank has an explicit rate rule. Spread-only
         // entries must not read the native asset name on every shot.

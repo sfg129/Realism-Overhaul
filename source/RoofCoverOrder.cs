@@ -65,7 +65,7 @@ internal static class RoofCoverOrder
         // Native Squad.SetHoldFireOrder(false) uses fireTank (33), even for
         // infantry. Call only its voice path, so repeated orders still speak
         // without toggling the squad's unrelated orders or hand animations.
-        if(speaker!=null&&speaker.IsAlive)speaker.Say(VoiceManager.VoiceClip.fireTank,0,-1,null!);
+        if(SoundOverride.Enabled&&speaker!=null&&speaker.IsAlive)speaker.Say(VoiceManager.VoiceClip.fireTank,0,-1,null!);
     }
     internal static void ResetLabel(){} // No additional on-screen label.
 

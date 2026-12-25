@@ -43,11 +43,9 @@ internal static class SightAdjustmentAudio
     internal static void Configure(AudioSource target, AudioSource original)
     {
         target.playOnAwake = false; target.loop = false;
-        target.outputAudioMixerGroup = original.outputAudioMixerGroup;
-        target.volume = original.volume; target.pitch = original.pitch;
-        target.mute = original.mute; target.priority = original.priority;
-        target.ignoreListenerPause = original.ignoreListenerPause;
-        target.ignoreListenerVolume = original.ignoreListenerVolume;
+        SoundOverride.Isolate(target);
+        target.volume = SoundOverride.Gain(original.volume,SavableData.Settings.system.fxsVolume,1); target.pitch = original.pitch;
+        target.priority = original.priority;
         target.bypassEffects = original.bypassEffects;
         target.bypassListenerEffects = original.bypassListenerEffects;
         target.bypassReverbZones = original.bypassReverbZones;

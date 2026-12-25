@@ -20,10 +20,10 @@ internal static class AircraftAudio
         try
         {
             harmony.Patch(AccessTools.Method(typeof(TurretGun), nameof(TurretGun.PlayFireFX)),
-                prefix: new HarmonyMethod(typeof(AircraftAudio), nameof(BeforeFx)),
+                prefix: new HarmonyMethod(typeof(AircraftAudio), nameof(BeforeFx)){priority=Priority.First},
                 postfix: new HarmonyMethod(typeof(AircraftAudio), nameof(AfterFx)));
             harmony.Patch(AccessTools.Method(typeof(TurretGun), nameof(TurretGun.OwnsFireSound)),
-                prefix: new HarmonyMethod(typeof(AircraftAudio), nameof(OwnsSound)));
+                prefix: new HarmonyMethod(typeof(AircraftAudio), nameof(OwnsSound)){priority=Priority.First});
             harmony.Patch(AccessTools.Method(typeof(TurretGun), nameof(TurretGun.StopFire)),
                 postfix: new HarmonyMethod(typeof(AircraftAudio), nameof(StopSound)));
             harmony.Patch(AccessTools.Method(typeof(Vehicle), nameof(Vehicle.OnDestroy)),
@@ -153,6 +153,7 @@ internal static class AircraftAudio
         {
             var vehicle = __instance.rootVehicle ?? __instance.GetRootVehicle();
             if (vehicle == null || __0.data == null) return true;
+            SoundOverride.CheckEmitter(__instance,__0);
             string id = CampaignAircraft.ProfileName(vehicle);string weaponName=NativeNameReads.Name(__0.data);string rawName=NativeNameReads.Name(vehicle.gameObject);
             // Shoot temporarily exposes only the currently firing muzzle.
             // Recover the full registered layout when lazy preparation runs
@@ -427,6 +428,8 @@ internal sealed class AircraftAudioGroup
         sharedLoop = state?.OnPlane == true && spec.Barrels > 1 && !OneLayer
             && !EventShots && !RawGround && spec.SoundFamily != "HeavySingle";
         if (volley != null) AircraftAudioAssets.Prepare(weapon, volley);
+        if(RawGround && spec.Weapon!="TWD_Flak38AA_mag20")
+            SoundOverride.Native(weapon).Write(weapon);
         nominalPeriod = period = AircraftAudioPolicy.TrialPeriod(spec, weapon.roundPerMinute);
         var positions = P51Volley.FirePositions(weapon);
         bool fullSingle = spec.SoundFamily == "NS37Alternate";
@@ -499,8 +502,7 @@ internal sealed class AircraftAudioGroup
         try
         {
             var source = go.AddComponent<AudioSource>(); var template = controller.Gun.audioSource;
-            source.playOnAwake = false; source.loop = true; source.clip = clip;
-            source.outputAudioMixerGroup = template.outputAudioMixerGroup;
+            source.playOnAwake = false; source.loop = true; source.clip = SoundOverride.Voice(clip);
             source.rolloffMode = template.rolloffMode;
             if (template.rolloffMode == AudioRolloffMode.Custom)
                 source.SetCustomCurve(AudioSourceCurveType.CustomRolloff, template.GetCustomCurve(AudioSourceCurveType.CustomRolloff));
@@ -515,8 +517,7 @@ internal sealed class AircraftAudioGroup
             if(distance=="near" && spec.Weapon=="ER2_TWD_Type99_fixed"
                 && NativeVehicleViews.Is<VehiclePlane>(controller.Vehicle))
             {source.bypassReverbZones=true;source.reverbZoneMix=0;}
-            source.ignoreListenerPause = false; source.ignoreListenerVolume = template.ignoreListenerVolume;
-            source.mute = template.mute;
+            SoundOverride.Isolate(source);
             source.volume = 0;
             AircraftAudioSpatial.Bind(source, barrel);
             return source;
@@ -642,8 +643,7 @@ internal sealed class AircraftAudioGroup
         if (EventShots)
         {
             voice.Burst = burst;
-            bool close = controller.Gun.UseCloseSound(controller.Vehicle);
-            bool far = !close && controller.Gun.UseDistantSound(controller.Vehicle);
+            var (close,far)=DistanceBand();
             float level = AircraftAudioPolicy.LimitPeak(AircraftAudioPolicy.MixGain(spec, controller.ActiveGroups, AircraftAudio.VolumeScale),
                 spec.Barrels, close ? nearVolume : far ? farVolume : 0);
             int variant = commonVariant >= 0 ? commonVariant : (events - 1) & int.MaxValue;
@@ -676,6 +676,14 @@ internal sealed class AircraftAudioGroup
             : AircraftAudioPolicy.Pitch(period, farLoop.length, spec.FarRounds, timePitch));
     }
 
+    // Same two LOD thresholds as stock UseCloseSound / UseDistantSound.
+    // A third-party veto of native fire should not silence our private voices.
+    private (bool Near,bool Far) DistanceBand()
+    {
+        var v=controller.Vehicle;
+        bool close=!v.IsLodded((int)TurretGun.distant_sound_min_dist);
+        return (close,!close&&!v.IsLodded(v.MaxFiringHearDistance()));
+    }
     private void UpdateVolumes()
     {
         var gun = controller.Gun; var original = gun.audioSource;
@@ -683,14 +691,27 @@ internal sealed class AircraftAudioGroup
         {
             // Reuse the game's settings/player/LOD volume rules, but never leave
             // our source installed in the shared stock audio field.
-            gun.audioSource = voices[0].Near; gun.FixAudioSourceVolumes(true, controller.Vehicle);
+            gun.audioSource = voices[0].Near; gun.audioSource.volume=0; gun.FixAudioSourceVolumes(true, controller.Vehicle);
             nearVolume = voices[0].Near.volume; nearBlend = voices[0].Near.spatialBlend; nearPriority = voices[0].Near.priority;
-            gun.audioSource = voices[0].Far; gun.FixAudioSourceVolumes(false, controller.Vehicle);
+            gun.audioSource = voices[0].Far; gun.audioSource.volume=0; gun.FixAudioSourceVolumes(false, controller.Vehicle);
             farVolume = voices[0].Far.volume; farBlend = voices[0].Far.spatialBlend; farPriority = voices[0].Far.priority;
         }
         finally { gun.audioSource = original; }
+        float slider=SavableData.Settings.system.fxsVolume;
+        float scale=.25f;
+        if(!(nearVolume>0))
+        {
+            var seats=controller.Vehicle.seats;
+            int seat=gun.GetTurretSeatIdOnVehicle();
+            if(seats!=null && (uint)seat<(uint)seats.Length && seats[seat]?.unitSet is {} unit && unit!=null)
+                scale=.5f*unit.PlayerSoundMultipler;
+        }
+        nearVolume=SoundOverride.Gain(nearVolume,slider,scale);
+        farVolume=SoundOverride.Gain(farVolume,slider,1);
         foreach(var voice in voices)
         {
+            if(voice.Near.mute || voice.Near.outputAudioMixerGroup!=null)SoundOverride.Isolate(voice.Near);
+            if(voice.Far.mute || voice.Far.outputAudioMixerGroup!=null)SoundOverride.Isolate(voice.Far);
             voice.Near.spatialBlend=nearBlend;voice.Far.spatialBlend=farBlend;
             voice.Near.priority=nearPriority;voice.Far.priority=farPriority;
         }
@@ -741,8 +762,7 @@ internal sealed class AircraftAudioGroup
         float fade = float.IsPositiveInfinity(stopTime) ? 1f
             : Math.Clamp(1f - (Time.unscaledTime - stopTime) / AircraftAudioPolicy.StopFade, 0f, 1f);
         if (Time.unscaledTime >= nextVolumeUpdate) UpdateVolumes();
-        bool close = controller.Gun.UseCloseSound(controller.Vehicle);
-        bool far = !close && controller.Gun.UseDistantSound(controller.Vehicle);
+        var (close,far)=DistanceBand();
         // Preserve each voice's headroom weight and exhaustion trim into its
         // tail; outgoing outer tails keep their original level. Headroom uses
         // the untrimmed weights so limiting cannot erase the quieter mix.

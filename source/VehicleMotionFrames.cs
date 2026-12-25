@@ -21,48 +21,8 @@ internal static partial class VehicleMotionFrames
         internal bool WasActive,MirroredActive;
         internal MeshRenderer? FittingRenderer;
         internal MeshRenderer? FittingLod;
-        // Armor Viewer uses this field to read the individual collider's live state.
-        internal string? MudguardMesh;
-        internal MeshFilter? SheetFilter;
-        internal int SheetVertices;
-        // A matching mesh name on a pooled or cloned object is insufficient.
-        // Only accept the actual object in this vehicle's native detail group.
-        internal GameObject? SheetOwner;
-        private IntPtr checkedSheet;
-        private bool matchesSheet;
-        private bool MudguardFitted()
-        {
-            var renderer=FittingRenderer;
-            if(renderer==null || !renderer.enabled || renderer.forceRenderingOff ||
-               renderer.shadowCastingMode==UnityEngine.Rendering.ShadowCastingMode.ShadowsOnly ||
-               SheetFilter==null || SheetFilter.sharedMesh is not {} mesh || mesh==null)return false;
-            if(checkedSheet!=mesh.Pointer)
-            {
-                checkedSheet=mesh.Pointer;
-                var name=mesh.name;
-                matchesSheet=(name==MudguardMesh || name==MudguardMesh+" Instance") && mesh.vertexCount==SheetVertices;
-            }
-            return matchesSheet && renderer.sharedMaterial!=null;
-        }
-        // This renderer is the exact object toggled by RandomDetailEnabler. Keep the
-        // query under it, and invalidate the physical shape independently of view caches.
-        internal bool RefreshSheet()
-        {
-            bool active=SheetOwner!=null && SheetOwner.Pointer==SourceObject.Pointer &&
-                SheetOwner.activeSelf && SourceObject.activeInHierarchy && MudguardFitted();
-            if(active!=MirroredActive || ViewObject.activeSelf!=active)
-            {
-                ViewObject.SetActive(active);
-                FreshReads();
-            }
-            foreach(var shape in Shapes)
-                if(shape!=null && shape.enabled!=active)shape.enabled=active;
-            WasActive=MirroredActive=active;
-            return active;
-        }
         internal bool Fitted()
         {
-            if(MudguardMesh!=null)return MudguardFitted();
             // A skin can switch the mesh off without deactivating the object.
             // Do not consult camera visibility. An enabled alternate LOD also counts.
             if(FittingRenderer is null)return true;
@@ -436,29 +396,6 @@ return null;
     }
     internal static Binding Parent(Vehicle owner,Transform source,Role role,string viewName)
         =>ParentWithBasis(owner,source,role,viewName,null);
-    internal static Binding ParentOnSheet(Vehicle owner,Transform source,string viewName,string mesh,int vertices)
-    {
-        var renderer=source.GetComponent<MeshRenderer>();
-        var filter=source.GetComponent<MeshFilter>();
-        if(renderer==null||filter==null)throw new InvalidDataException("Missing SU sheet renderer");
-        var binding=ParentWithBasis(owner,source,Role.Armor,viewName,null,true);
-        if(!binding.Frame.ParentedFallback || binding.Frame.AnchorId!=source.Pointer || !binding.View.IsChildOf(source))
-            throw new InvalidDataException("SU sheet lost native parent");
-        binding.FittingRenderer=renderer;
-        binding.SheetFilter=filter;
-        binding.MudguardMesh=mesh;
-        binding.SheetVertices=vertices;
-        var groups=owner.GetComponent<RandomDetailEnabler>()?.groups;
-        if(groups!=null)
-            foreach(var group in groups)
-                if(group?.objects is {} objects && objects.Length==1 && objects[0] is {} detail &&
-                    detail!=null && detail.Pointer==binding.SourceObject.Pointer)
-                {binding.SheetOwner=detail;break;}
-        if(binding.SheetOwner==null)
-            Compatibility.Report("SU mudguard",source.name,"UNBOUND","no live random detail on this vehicle; query withheld");
-        binding.RefreshSheet();
-        return binding;
-    }
     internal static Binding ParentOnSource(Vehicle owner,Transform source,string viewName)
     {
         var binding=ParentWithBasis(owner,source,Role.Armor,viewName,null,true);
@@ -685,7 +622,6 @@ return null;
             if(binding.Frame.Kind==Role.Armor&&(binding.IndexedArmor??=new()).Add(collider.Pointer))
             {
                 binding.Shapes.Add(collider);
-                if(binding.MudguardMesh!=null)binding.RefreshSheet();
             }
             break;
         }
@@ -982,16 +918,6 @@ return null;
                 if(binding.Basis is {} basis&&(!Alive(basis.ModelRead,basis.Model)||ParentId(binding.SourceRead,binding.Source,owner)!=basis.QueryView))
                 {
                     basis.Release();binding.Basis=null;binding.Rigid=false;binding.Revision=-1;allFast=false;                }
-                if(binding.MudguardMesh!=null)
-                {
-                    allFast=false;
-                    bool was=binding.MirroredActive;
-                    bool fitted=binding.RefreshSheet();
-                    if(was!=fitted)mutated=true;
-                    anchorActive=fitted;
-                    if(fitted)visibleDemand+=binding.EnabledShapes;
-                    continue;
-                }
                 bool active=Active(binding.SourceRead,binding.SourceObject,owner,canCacheActive&&!mutated);
                 if(direct)anchorActive=active;
                 if(binding.FittingRenderer is not null){allFast=false;if(active)active=binding.Fitted();}

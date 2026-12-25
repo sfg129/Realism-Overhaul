@@ -15,6 +15,7 @@ internal static class AircraftAudioLifetime
     internal static void RetainSource(AudioClip clip)
     {
         if (clip == null) throw new InvalidOperationException("Cannot retain a missing audio source asset");
+        SoundOverride.Remember(clip);
         if (!sources.ContainsKey(clip.Pointer))
             sources.Add(clip.Pointer, (clip, (clip.hideFlags & HideFlags.DontUnloadUnusedAsset) != 0));
         ProtectOwned(clip);

@@ -48,6 +48,7 @@ internal static class Compatibility
             try
             {
                 if(!type.IsDefined(typeof(HarmonyPatch),false))continue;
+                if(!SoundOverride.Enabled && SoundOverride.AudioOnly(type))continue;
                 if(HotNativeHooks.IsReplaced(type.Name))continue;
                 var result=harmony.CreateClassProcessor(type).Patch();
                 if(result!=null&&result.Count>0)hooks.Add(type.Name);

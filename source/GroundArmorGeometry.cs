@@ -806,51 +806,8 @@ internal static partial class GroundArmorGeometry
         if(GroundLayeredArmor.Available){RegisterOverlaps(v,core,fittings,refs);RegisterMechanisms(v,core,fittings,refs);}
         cab?.Commit(v,key);
         if(key=="T341942STZ")StzAppliqueVisual.Apply(v);
-        if(key is "SU85" or "SU85M" or "SU100" or "SU122")BindRandomSheets(v);
         }
         finally{GroundArmorQueryBatch.Finish(v);}
-    }
-
-    // The four native curved sheets are separate randomized objects. Leave each
-    // original renderer on its own object, under the same activation as its query.
-    // Remove its duplicated LOD ownership, including the near level. No camera
-    // visibility flag should be allowed to turn ballistic collision on or off.
-    private static void BindRandomSheets(Vehicle vehicle)
-    {
-        try
-        {
-            var sheets=VehicleMotionFrames.ArmorBindings(vehicle)
-                .Where(b=>b.MudguardMesh!=null && b.SheetOwner!=null && b.FittingRenderer!=null).ToArray();
-            if(sheets.Length==0)return;
-            var group=vehicle.GetComponent<LODGroup>();
-            if(group!=null)
-            {
-                var ids=sheets.Select(b=>b.FittingRenderer!.Pointer).ToHashSet();
-                var levels=group.GetLODs();
-                bool changed=false;
-                for(int i=0;i<levels.Length;i++)
-                {
-                    var level=levels[i];
-                    var original=level.renderers;
-                    if(original==null)continue;
-                    var kept=original.Where(r=>r==null||!ids.Contains(r.Pointer)).ToArray();
-                    if(kept.Length==original.Length)continue;
-                    level.renderers=new Il2CppReferenceArray<Renderer>(kept);
-                    levels[i]=level;changed=true;
-                }
-                if(changed)group.SetLODs(levels);
-            }
-            foreach(var binding in sheets)
-            {
-                var renderer=binding.FittingRenderer!;
-                // Preserve native enabled state, camouflage and shadow policy.
-                renderer.allowOcclusionWhenDynamic=false;
-                if(binding.SheetFilter?.sharedMesh is {} mesh && mesh!=null)
-                    renderer.localBounds=mesh.bounds;
-                binding.RefreshSheet();
-            }
-        }
-        catch(Exception e){Compatibility.Error("SU mudguard binding",vehicle.name,e);}
     }
 
     private static OverlapBinding[] OverlapBindings(Layout? layout)=>layout==null?Array.Empty<OverlapBinding>():
@@ -1021,13 +978,11 @@ internal static partial class GroundArmorGeometry
         var parent=node.Transform;
         // Both swivel sheets travel together on one kinematic carrier.
         bool swivel=op.id is GermanRoofHatch.PlateId or GermanRoofHatch.FittingId;
-        bool sheet=op.sourceHierarchy&&op.id.StartsWith("SU mudguard ",StringComparison.Ordinal);
-        var holder=sheet?VehicleMotionFrames.ParentOnSheet(v,parent,GroundArmorQueryBatch.RootName,op.guards[0].mesh,op.guards[0].vertices).View:
-            swivel?GermanRoofHatch.SwivelParent(parent):op.sourceHierarchy
+        var holder=swivel?GermanRoofHatch.SwivelParent(parent):op.sourceHierarchy
             ?VehicleMotionFrames.ParentOnSource(v,parent,GroundArmorQueryBatch.RootName).View
             :op.surface||Batch(plan)?GroundArmorQueryBatch.Parent(v,parent):parent;
         MeshCollider? spare=null;
-        if(op.surface&&!swivel&&!sheet&&!op.reuse&&op.pieces.Length==1&&op.boxes.Length==0)
+        if(op.surface&&!swivel&&!op.reuse&&op.pieces.Length==1&&op.boxes.Length==0)
             marker=ArmorNodePool.Rent(plan.Mark,holder,out spare);
         marker??=M4SplitHatch.Child(plan.Mark,holder);
         marker.SetActive(false);

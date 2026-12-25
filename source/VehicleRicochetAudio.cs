@@ -10,6 +10,14 @@ internal static class VehicleRicochetPolicy
     internal static bool DedicatedSound(float caliber) => float.IsFinite(caliber) && caliber > MaxOrdinaryImpactCaliber;
     internal static bool WithinRange(float squaredDistance) => float.IsFinite(squaredDistance)
         && squaredDistance >= 0 && squaredDistance <= Range * Range;
+    internal static Vehicle? HitVehicle(Collider? collider)
+    {
+        // A crewman's or passenger's body must not count as vehicle armor merely
+        // because it is parented to a seat in a moving vehicle hierarchy.
+        if (collider == null || collider.GetComponentInParent<Soldier>() != null) return null;
+        var part = collider.GetComponentInParent<VehicleDamagablePart>();
+        return part != null && part.rootVeh != null ? part.rootVeh : collider.GetComponentInParent<Vehicle>();
+    }
     internal static bool OriginalMaterial(string bundle, IEnumerable<string> sounds)
     {
         if (bundle != "er2bundle") return false;
@@ -42,14 +50,6 @@ internal static class VehicleRicochetAudio
         }
         catch { h.UnpatchSelf(); throw; }
     }
-    private static Vehicle? HitVehicle(Collider collider)
-    {
-        // A crewman's or passenger's body must not count as vehicle armor merely
-        // because it is parented to a seat in a moving vehicle hierarchy.
-        if (collider.GetComponentInParent<Soldier>() != null) return null;
-        var part = collider.GetComponentInParent<VehicleDamagablePart>();
-        return part != null && part.rootVeh != null ? part.rootVeh : collider.GetComponentInParent<Vehicle>();
-    }
     private static void AfterBounce(BulletData __3, RaycastHit __4, bool __result)
     {
         if (!enabled || __3 == null || !__result) return;
@@ -60,7 +60,7 @@ internal static class VehicleRicochetAudio
             if (!dedicatedSound) return;
 
             var collider = __4.collider;
-            if (collider == null || HitVehicle(collider) == null) return;
+            if (VehicleRicochetPolicy.HitVehicle(collider) == null) return;
             var camera = ResourcesManager.mainCamera;
             if (camera == null || ResourcesManager.instance == null) return;
             Vector3 point = __4.point;

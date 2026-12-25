@@ -75,11 +75,15 @@ internal static class GroundDamagedAim
         var soldier=target.TryCast<Soldier>();
         if(soldier!=null&&!soldier.IsAlive)return;
         bool narrow=gun.yAxisBond<50;
-        if(!narrow&&(enemy==null||GroundCombatAI.Kind(enemy) is not ("tracked" or "halftrack" or "armoured_wheeled")))return;
+        bool armored=enemy!=null && GroundCombatAI.Kind(enemy) is ("tracked" or "halftrack" or "armoured_wheeled");
+        if(!narrow&&!armored)return;
+        wasRotating &= s.DamagedAimTarget==target.Pointer;
         // Native visible-target selection supplies hostility/visibility. No scans
         // or new rays, and no remembered target after native targeting clears it.
         float angle=ai.GetAngleToward(target.GetCenterOfUnit()-v.transform.position);
         if(!float.IsFinite(angle)||!GroundCombatPolicy.Rotate(wasRotating,angle,gun.yAxisBond))return;
+        if(armored&&!wasRotating&&!GroundCombatAI.RequestTurn(v.Pointer,v.randomSeed,Time.time))return;
+        s.DamagedAimTarget=target.Pointer;
         s.DamagedAimSteer=Math.Sign(angle);s.DamagedAimUntil=Time.time+.25f;s.DamagedAimRotating=true;
         v.movingDir=new Vector2(s.DamagedAimSteer,0);
         ai.placingInUnstuck=false;

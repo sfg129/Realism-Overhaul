@@ -103,6 +103,19 @@ internal static class SteelVolumeMath
         internal bool FirstSurface(NVector origin,NVector direction,float limit,out float distance,out float cosine,out NVector normal)
         {distance=limit;normal=default;cosine=0;return FirstSurface(root,origin,direction,ref distance,ref cosine,ref normal);}
 
+        // A moving mask may have advanced between the physics hit and damage.
+        // The nearest crossing backwards must be an entry on the incoming ray,
+        // and the next crossing ahead an exit. Never search through a gap.
+        internal bool MaskEntryNormal(NVector point,NVector direction,out NVector normal)
+        {
+            normal=default;
+            if(!FirstSurface(point,-direction,.032f,out float back,out float facing,out var n)
+                || facing>=-.0001f || back*Math.Abs(facing)>.012f)return false;
+            if(!FirstSurface(point,direction,.45f,out _,out float exit,out _) || exit>=-.0001f)return false;
+            normal=n;
+            return true;
+        }
+
         // Rare edge miss: find the closest point on an actual finite capture
         // triangle, within 2 world mm. Never project onto an infinite plane.
         internal bool NearSurface(NVector point,System.Numerics.Matrix4x4 worldToMesh,NVector incoming,out NVector normal)

@@ -22,6 +22,9 @@ internal static class HowitzerChargePolicy
             new ChargeRound("errfo_fixed105de_he","105mm_lefh18_he"),new ChargeRound("errfo_fixed105de_heat","105mm_lefh18_aphe"),new ChargeRound("errfo_fixed105de_smoke","105mm_lefh18_smoke")}),
         new("TWD_150mm_sig33",3,new[]{"I5CMSIG33","STURMPANZERIBISON"},new[]{
             new ChargeRound("errfo_fixed150sig_he","150mm_sig33_he"),new ChargeRound("errfo_fixed150sig_heat","150mm_sig33_aphe"),new ChargeRound("errfo_fixed150sig_smoke","150mm_sig33_smoke")}),
+        new("TWD_155mm_m3",3,new[]{"15MMGPF","M12GMC"},new[]{
+            new ChargeRound("155mm_m3_he","155mm_m3_he"),new ChargeRound("errfo_m12_he","155mm_m3_he"),
+            new ChargeRound("155mm_m3_aphe","155mm_m3_aphe"),new ChargeRound("155mm_m3_smoke","155mm_m3_smoke")}),
         new("TWD_150mm_sfh13",1,new[]{"TBTSK150MM"},new[]{
             new ChargeRound("150mm_sfh13_he","150mm_sfh13_he")})
     };

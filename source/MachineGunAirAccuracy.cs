@@ -14,7 +14,7 @@ internal static class MachineGunAirAccuracy
         foreach(string id in new[]{"12mm","792x107mm","145x114mm_rus","cal55_boys"})
             if(OptionalAmmoDefinitions.TryGet(id,"MG aircraft accuracy exclusions",out var round))antiTank.Add(round.Pointer);
         enabled=true;
-        Compatibility.Report("AircraftRearAccuracy","startup","APPLIED","pilot AI base error reduction air 100%, ground 55.56%; defensive MG unchanged; G3M retains 0.60 of 1.35 at default setting; additive error retained");
+        Compatibility.Report("AircraftRearAccuracy","startup","APPLIED","pilot AI base error reduction air and ground 55.56%; defensive MG unchanged; G3M retains 0.60 of 1.35 at default setting; additive error retained");
         Compatibility.Report("MachineGunAirAccuracy","startup","APPLIED","native aircraft lead;AI base error x0.5 except mounts already using the heavy roof MG accuracy factor;native suppression/movement/weapon spread retained");
     }
     private static readonly Dictionary<IntPtr,bool> ammunition=new();

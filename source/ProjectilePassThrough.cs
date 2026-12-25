@@ -287,6 +287,9 @@ internal static class ProjectilePassThrough
         current.Hitting = true;
         if (current.Intermediate || current.StopOnHit) __instance.canRicochet = false;
         if (current.Flight.Motion is not { } motion) return;
+        // The earlier rebuilt hit hook already resolved contact time, world
+        // direction and target-relative speed for this particular collider.
+        if (motion.UsesDrag && RebuiltBallistics.Motion(__instance) is {AirGun:true}) return;
         float time = float.IsFinite(current.HitTime) ? current.HitTime : current.End;
         var velocity = motion.HitVelocity(time);
         __instance.curPos = __3.point;

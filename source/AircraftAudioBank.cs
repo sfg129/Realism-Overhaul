@@ -68,6 +68,11 @@ internal sealed class AircraftAudioBank
                 Compatibility.Report("Type 98 cannon audio",spec.Weapon,"FALLBACK",e.Message);
             }
         }
+        if(spec.SoundFamily==GroundCombinedPolicy.RawSound)
+        {
+            var native=SoundOverride.Native(weapon);
+            return GetCore(spec,near,far,native.End!,native.FarEnd!,cannonMono);
+        }
         return GetCore(spec, near, far, weapon.fireSound_tail, weapon.fireSound_distance_tail, cannonMono);
     }
     private static (AircraftTailWindow Near, AircraftTailWindow Far) Windows(AircraftAudioSpec spec, bool type98) =>

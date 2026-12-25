@@ -97,7 +97,10 @@ internal static class GroundTrackGeometry
     {
         if(meshes.TryGetValue(key,out var mesh)&&mesh!=null)return mesh;
         var s=data!.meshes[key];
-        if(s.v.Length is <4 or >128||s.t.Length is <4 or >252)throw new InvalidDataException("Track shape budget");
+        // Half-track suspension is one disconnected triangle mesh in the old
+        // underframe slot. Individual convex wheels retain the smaller budget.
+        bool support = key.StartsWith("half-belt-suspension-",StringComparison.Ordinal);
+        if(s.v.Length<4 || s.v.Length>(support?1100:128) || s.t.Length<4 || s.t.Length>(support?2166:252))throw new InvalidDataException("Track shape budget");
         if(key.StartsWith("half-belt-",StringComparison.Ordinal))
         {
             mesh=GroundArmorQueryBatch.SurfaceMesh("Half-track belt",key,s.v,s.t);
@@ -223,7 +226,7 @@ internal static class GroundTrackGeometry
         foreach(var p in layout.parts)
         {
             bool newBelt=halfTrackBelts.Contains(p);
-            if((p.shapes.Length<3&&!newBelt)||p.shapes.Length>96||p.side is not (-1 or 1)||p.endWheels.Length!=p.shapes.Length)
+            if((p.shapes.Length<3&&!newBelt)||p.shapes.Length>(layout.root.StartsWith("Churchill ",StringComparison.Ordinal)?114:96)||p.side is not (-1 or 1)||p.endWheels.Length!=p.shapes.Length)
                 throw new InvalidDataException("Track per-part shape/layer budget");
             var owner=Resolve(vehicle.transform,newBelt?p.rendererPath:p.path)??throw new InvalidDataException("Track owner missing: "+p.path);
             if(!preparedOwners.Add(owner.Pointer))continue;

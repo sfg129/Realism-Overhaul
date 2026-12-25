@@ -25,4 +25,5 @@ internal static class MountPosturePolicy
     internal static bool Standing(string? animation) => animation is
         "OnVehicleSeat_MG_1" or "OnVehicleSeat_M2_Browning" or "OnVehicleSeat_M2_Browning_Priest_NoLean";
     internal static bool FreeLook(bool wheeled, bool movable, bool gun) => wheeled || (!movable && gun);
+    internal static bool AirFreeLook(bool driver,bool hasGun,bool pilotMount)=>hasGun && !driver && !pilotMount;
 }

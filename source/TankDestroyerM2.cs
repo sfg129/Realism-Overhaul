@@ -58,10 +58,14 @@ internal sealed class TankDestroyerM2
     internal bool Bound {get;private set;}
     internal bool Reserved=>requested||Bound;
     internal bool CanYieldToExternal=>Reserved&&owner!=null&&RoofGunnerAI.Ai(owner)&&RoofSeatTransitions.Ready(owner);
-    internal bool Ready=>Bound&&requested&&travel>=.999f&&!mount.Transferring&&Time.unscaledTime>=exitReadyTime;
+    internal bool Ready=>Bound&&requested&&travel>=.999f&&grasp>=.999f&&!mount.Transferring&&Time.unscaledTime>=exitReadyTime;
     internal Transform Chair=>standing.transform;
-    internal float Grasp=>Mathf.Min(M4CommanderMotion.Ease(.72f,1f,travel),M4CommanderMotion.Ease(.7f,1,mount.HandoffProgress));
-    private float Turn=>M4CommanderMotion.Ease(0,.68f,travel);
+    internal const float ChangeSeconds=.65f;
+    private float grasp;
+    internal float Grasp=>grasp;
+    internal float Lift=>M4CommanderMotion.Ease(.04f,.68f,travel);
+    internal static float TurnAt(float t)=>M4CommanderMotion.Ease(.02f,.94f,t);
+    private float Turn=>TurnAt(travel);
     internal float Crouch=>reach.Crouch(mount.Gun.currentRotation.leftRight,mount.Gun.currentRotation.upDown)+.42f*(1-Mathf.SmoothStep(0,1,travel));
     internal static TankDestroyerM2? For(Seats? slot)=>slot!=null&&seats.TryGetValue(slot.Pointer,out var s)?s:null;
     internal static TankDestroyerM2? For(IntPtr seat)=>seats.GetValueOrDefault(seat);
@@ -180,7 +184,7 @@ internal sealed class TankDestroyerM2
                 requested=!requested;var direction=mount.Tower.forward;
                 if(requested && reach.Clamp(mount.Gun.currentRotation.leftRight,mount.Gun.currentRotation.upDown,out var y,out var p))
                 {mount.BeginHandoff(y,p);direction=mount.Tower.TransformDirection(Quaternion.Euler(0,y,0)*Vector3.forward);}
-                DestroyerM2View.Face(player,Seat,mount.Vehicle,direction,.9f*(requested?1-travel:travel));return;
+                DestroyerM2View.Face(player,Seat,mount.Vehicle,direction,ChangeSeconds*(requested?1-travel:travel));return;
             }
             if(requested){Cancel();return;}
         }
@@ -229,7 +233,7 @@ internal sealed class TankDestroyerM2
         if(!reach.Clamp(oldYaw,oldPitch,out float yaw,out float pitch))throw new InvalidOperationException("No commander operating angle");
         originalReloadEnd=Seat.reloadEndTime;Seat.reloadEndTime=0;
         owner?.m_Animator?.ResetTrigger("ReloadTurret");
-        Bound=true;travel=0;Chair.localPosition=origin;Chair.localRotation=originalFacing;
+        Bound=true;travel=grasp=0;Chair.localPosition=origin;Chair.localRotation=originalFacing;
         ownerPtr=owner!.Pointer;
         operators[ownerPtr]=this;
         // Unlink the empty external slot while the commander owns the same gun.
@@ -246,7 +250,7 @@ internal sealed class TankDestroyerM2
         mount.ApplyYaw(oldYaw);gun.currentRotation.upDown=gun.targetRotation.upDown=oldPitch;
         gun.xAxis.transform.localRotation=Quaternion.Euler(oldPitch,0,0);
         mount.BeginHandoff(yaw,pitch);
-        DestroyerM2View.Face(owner!,Seat,mount.Vehicle,mount.Tower.TransformDirection(Quaternion.Euler(0,yaw,0)*Vector3.forward),.9f);
+        DestroyerM2View.Face(owner!,Seat,mount.Vehicle,mount.Tower.TransformDirection(Quaternion.Euler(0,yaw,0)*Vector3.forward),ChangeSeconds);
         BindPose(owner);
         pose.Apply(owner!,true);
     }
@@ -270,15 +274,20 @@ internal sealed class TankDestroyerM2
     internal Vector3 Body()
     {
         var hip=reach.Hip(mount.Gun.currentRotation.leftRight,mount.Gun.currentRotation.upDown);
-        return Vector3.Lerp(mount.Tower.TransformPoint(initialHip),mount.Tower.TransformPoint(new Vector3(hip.X,hip.Y,hip.Z)),Mathf.SmoothStep(0,1,travel));
+        var pos=Vector3.Lerp(initialHip,new Vector3(hip.X,hip.Y,hip.Z),Mathf.SmoothStep(0,1,travel));
+        if(reach.Jackson && travel>0)
+        {
+            // Ease away from the side before the shoulders sweep across the rim.
+            var safe=reach.ConstrainBody(N(pos));
+            pos.x=Mathf.Lerp(pos.x,safe.X,M4CommanderMotion.Ease(0,.3f,travel));
+        }
+        return mount.Tower.TransformPoint(pos);
     }
     internal Quaternion BodyRotation=>Quaternion.Slerp(mount.Tower.rotation*initialBody,
         mount.Tower.rotation*Quaternion.Euler(0,reach.FacingAt(mount.Gun.currentRotation.leftRight,mount.Gun.currentRotation.upDown),0),Turn);
     internal Vector3 ConstrainBody(Vector3 body)
     {
-        // During transit follow the captured native pose; apply the side limit
-        // only once the operator has reached the new standing position.
-        if(travel<.999f)return body;
+        if(!reach.Jackson && travel<.999f)return body;
         var p=reach.ConstrainBody(N(mount.Tower.InverseTransformPoint(body)));
         return mount.Tower.TransformPoint(new Vector3(p.X,p.Y,p.Z));
     }
@@ -347,7 +356,12 @@ internal sealed class TankDestroyerM2
         }
         if(requested)mount.TickHandoff();
         else if(mount.Transferring)mount.EndHandoff();
-        travel=Mathf.MoveTowards(travel,requested?1:0,Time.deltaTime/.9f);
+        travel=Mathf.MoveTowards(travel,requested?1:0,Time.deltaTime/ChangeSeconds);
+        // Raise both hands while turning. A slewing gun delays wrist contact only.
+        float desiredGrip=Mathf.Min(M4CommanderMotion.Ease(.28f,1,travel),
+            M4CommanderMotion.Ease(.28f,1,mount.HandoffProgress));
+        if(!requested)desiredGrip=Mathf.Min(grasp,desiredGrip);
+        grasp=Mathf.MoveTowards(grasp,desiredGrip,Time.deltaTime*5f);
         float t=Mathf.SmoothStep(0,1,travel);
         var feet=reach.FeetAt(mount.Gun.currentRotation.leftRight,mount.Gun.currentRotation.upDown);
         Chair.localPosition=Vector3.Lerp(origin,new Vector3(feet.X,feet.Y,feet.Z),t);

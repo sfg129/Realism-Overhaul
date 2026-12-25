@@ -9,10 +9,17 @@ internal static class Qf36Audio
     internal static void Prepare(TurretWeapon weapon)
     {
         weapon.roundPerMinute = Rpm;
+        if(!SoundOverride.Enabled)return;
+        try{Bind(weapon);}
+        catch(Exception e){Compatibility.Error("Qf36Audio","native fallback",e);}
+    }
+    private static void Bind(TurretWeapon weapon)
+    {
         // Reuse the native single-shot 20mm antitank mount, not a sliced loop.
         // FindLoaded caches and retains these assets; no per-shot scene scan.
-        var near = AircraftAudioAssets.FindLoaded("30mm_Fire", Donor);
-        var far = AircraftAudioAssets.FindLoaded("distantfire_flak_aa", Donor);
+        var near = SoundOverride.Voice(AircraftAudioAssets.FindLoaded("30mm_Fire", Donor));
+        var far = SoundOverride.Voice(AircraftAudioAssets.FindLoaded("distantfire_flak_aa", Donor));
+        SoundOverride.NativeReport(near);
         weapon.fireSound = near;
         weapon.fireSound_start = null;
         weapon.fireSound_loop = null;

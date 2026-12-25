@@ -19,8 +19,8 @@ internal static partial class AircraftGroundAttack
     // this search; never walk allVehicles or disturb the native air decision.
     private struct Search
     {
-        internal IntPtr Owner;
-        internal bool Ready;
+        internal IntPtr Owner,Plane;
+        internal bool Ready,Stores;
         internal Vector3 Origin;
         internal string Side;
         internal float Best;
@@ -28,7 +28,7 @@ internal static partial class AircraftGroundAttack
         internal Spottable? Foot;
         internal Search(AIPlane ai)
         {
-            Ready=true;Owner=ai.Pointer;Origin=ai.veh.transform.position;Side=ai.veh.GetVehicleFaction();
+            Ready=true;Stores=ai.HasBombsToDeliver() || HasRockets(ai);Owner=ai.Pointer;Plane=ai.veh.Pointer;Origin=ai.veh.transform.position;Side=ai.veh.GetVehicleFaction();
             Best=AIPlane.diveAlignDistance*AIPlane.diveAlignDistance;
             Vehicle=null;Foot=null;
         }
@@ -38,13 +38,13 @@ internal static partial class AircraftGroundAttack
             var v=GroundUnit(contact);
             if(v==null)
             {
-                if(allowFoot && Foot==null && Hostile(Side,contact,null)
+                if(allowFoot && Foot==null && FootFailure(contact.TryCast<Soldier>(),Side)==null
                     && (contact.GetCenterOfUnit()-Origin).sqrMagnitude<Best)Foot=contact;
                 return;
             }
-            if(v.Pointer==Vehicle?.Pointer || !v.gameObject.activeInHierarchy)return;
+            if(v.Pointer==Vehicle?.Pointer || !v.gameObject.activeInHierarchy || NativeVehicleViews.Is<VehicleParachute>(v))return;
             float d=(v.GetCenterOfUnit()-Origin).sqrMagnitude;
-            if(d<Best && Hostile(Side,contact,v) && !v.IsEmpty()){Best=d;Vehicle=v;}
+            if(d<Best && Hostile(Side,contact,v) && v.IsActive() && !v.IsEmpty() && StationBlock(v,Plane)==null){Best=d;Vehicle=v;}
         }
     }
     [ThreadStatic] private static Search search;
@@ -65,23 +65,164 @@ internal static partial class AircraftGroundAttack
         search=default;
         try
         {
-            if(current?.Pointer!=__instance.Pointer || WorkshopAiIsolation.Active)return;
+            if(lookingForAir || current?.Pointer!=__instance.Pointer || WorkshopAiIsolation.Active)return;
             search.Owner=__instance.Pointer;
-            if(Local(__instance.veh) && HasRockets(__instance))search=new Search(__instance);
+            if(Local(__instance.veh))search=new Search(__instance);
         }
         catch(Exception e){Warning(e);}
     }
     private static void SearchCandidate(AIPlane __instance,Spottable? __0,bool __result)
     {
         if(__result || !search.Ready || search.Owner!=__instance.Pointer)return;
-        try{search.Consider(__0,false);}catch(Exception e){Warning(e);}
+        try
+        {
+            search.Consider(__0,true);
+#if AIR_DECISIONS
+            if(__0!=null && GroundUnit(__0) is {} v && v!=null && !NativeVehicleViews.Is<MovableVehicle>(v) && !v.IsAirVehicle() &&
+               !NativeVehicleViews.Is<VehicleParachute>(v))
+                StationEvent(__instance,search.Vehicle?.Pointer==v.Pointer?"candidate-best":"candidate-seen",v);
+#endif
+        }
+        catch(Exception e){Warning(e);}
     }
 
     private static bool Parachute(Spottable target,Vehicle? v)
         => v!=null ? NativeVehicleViews.Is<VehicleParachute>(v)
             : target.TryCast<Soldier>() is {} s && s!=null && s.FallingWithParachute();
 
-    private static void PreferRocketTarget(AIPlane __instance,ref Spottable? __0)
+    // Reject at the search boundary, before vanilla commits an attack. Include
+    // aircraft without stores, but leave all their valid native picks alone.
+    private static void RejectChute(AIPlane __instance,ref Spottable? __result)
+    {
+        if(!search.Ready || search.Owner!=__instance.Pointer)return;
+        // The stock radio test may have discarded the gunner of a valid AA mount.
+        if(__result==null)
+        {
+            try
+            {
+                if(search.Vehicle is {} aa && aa!=null && IsStation(aa) && AntiAircraft(aa))
+                    __result=aa.Cast<Spottable>();
+            }
+            catch(Exception e){Warning(e);}
+            return;
+        }
+        try
+        {
+            var old=__result;
+            var unit=GroundUnit(old);
+            var blocked=unit!=null?StationBlock(unit,search.Plane):null;
+            if(blocked==null && !Parachute(old,unit))return;
+            if(blocked!=null)StationEvent(__instance,blocked,unit!);
+            __result=null;
+            search.Consider(__instance.veh.CurrentVisibleTarget,true);
+            search.Consider(__instance.veh.GetDriver()?.CurrentVisibleTarget,true);
+            __result=search.Vehicle!=null?search.Vehicle.Cast<Spottable>():search.Foot;
+            // A high canopy is usually outside the infantry query radius.
+            if(__result==null)
+            {
+                var below=unit!=null?unit.GetCenterOfUnit():old.GetCenterOfUnit();
+                below.y=ResourcesManager.GetTerrainHeght(below);
+                __result=NearbyFoot(search,null,below);
+            }
+            Choice(__instance,blocked??"chute-filter",old,__result,0,__result==null?"empty":"replace");
+        }
+        catch(Exception e){Warning(e);}
+    }
+
+    // DoAttackTarget accepts a live Soldier or an active MovableVehicle.
+    // A stationary gun passes through its actual gunner for this call only.
+    private sealed record Emplacement(Vehicle Weapon,Turret Seat,Soldier Gunner)
+    {
+        // A gunner is a native submission token only. Never read an empty
+        // emplacement's transient crew faction as the identity of the target.
+        internal string? Failure()
+        {
+            if(Weapon==null)return "weapon-gone";
+            if(Weapon.life<=0)return "destroyed";
+            if(Weapon.IsDisabled())return "disabled";
+            return Weapon.IsActive() && Weapon.gameObject.activeInHierarchy?null:"inactive";
+        }
+        internal string? SubmissionFailure(string side)
+        {
+            if(Weapon==null)return "weapon-gone";
+            if(Seat==null)return "seat-gone";
+            if(Gunner==null)return "gunner-gone";
+            if(!Gunner.IsAlive)return "gunner-dead";
+            if(Gunner.GetCurrentVehicle()?.Pointer!=Weapon.Pointer)return "gunner-vehicle";
+            var seated=Seat.GetSittedUnit(Weapon);
+            if(seated==null)return "empty-seat";
+            if(seated.Pointer!=Gunner.Pointer)return "gunner-replaced";
+            if(!ResourcesManager.IsEnemyFaction(side,Gunner.faction))return "gunner-faction";
+            return VehicleFailure(Weapon,side);
+        }
+    }
+    private static Emplacement? Operator(AIPlane ai,Vehicle weapon,string side)
+    {
+        if(StationBlock(weapon,ai.veh.Pointer) is {} block)
+        {
+            StationEvent(ai,block,weapon);
+            return null;
+        }
+        Emplacement? Check(Turret? seat)
+        {
+            if(seat==null){StationEvent(ai,"no-seat",weapon);return null;}
+            if(seat.GetSittedUnit(weapon) is not Soldier s || s==null)
+            {StationEvent(ai,"empty-seat",weapon,seat);return null;}
+            var candidate=new Emplacement(weapon,seat,s);
+            var reason=candidate.SubmissionFailure(side);
+            StationEvent(ai,reason??"operator",weapon,seat,s);
+            return reason==null?candidate:null;
+        }
+        var first=Check(weapon.GetMainTurret(false));
+        if(first!=null)return first;
+        var it=weapon.AllTurretGuns().GetEnumerator();
+        try
+        {
+            var raw=it.Cast<Il2CppSystem.Collections.IEnumerator>();
+            while(raw.MoveNext())if(Check(it.Current) is {} found)return found;
+        }
+        finally{it.Cast<Il2CppSystem.IDisposable>().Dispose();}
+        return null;
+    }
+    private static bool PreferRocketTarget(AIPlane __instance,ref Spottable? __0,out Emplacement? __state)
+    {
+        __state=null;
+        var fallback=search.Foot;
+        try
+        {
+            // A repeated native submission must not reset the waypoint, dive
+            // state, launch timer or weapon choice of an active approach.
+            if(__0!=null && !WorkshopAiIsolation.Active && __instance.HasAIDriver && Diving(__instance)
+               && FindPass(__instance) is {} active && Local(__instance.veh)
+               && (__0.Pointer==active.Target.Pointer || (active.Station!=null && GroundUnit(__0)?.Pointer==active.Target.Pointer))
+               && __instance.targetToAttack?.Pointer==active.Target.Pointer)
+            {
+                search=default;
+                Observe(__instance,"plan-retained",active);
+                return false;
+            }
+            ChooseContact(__instance,ref __0);
+            if(__0==null || WorkshopAiIsolation.Active || !__instance.HasAIDriver || !Local(__instance.veh))return true;
+            var weapon=GroundUnit(__0);
+            if(weapon==null || NativeVehicleViews.Is<MovableVehicle>(weapon) || weapon.IsAirVehicle()
+                || NativeVehicleViews.Is<VehicleParachute>(weapon))return true;
+            StationEvent(__instance,"picked",weapon);
+            var side=__instance.veh.GetVehicleFaction();
+            var station=Operator(__instance,weapon,side);
+            var submitted=station?.Gunner.Cast<Spottable>();
+            if(submitted==null && fallback!=null && FootFailure(fallback.TryCast<Soldier>(),side)==null)
+                submitted=fallback;
+            Choice(__instance,"emplacement",weapon.Cast<Spottable>(),submitted,0,station==null?"no-gunner":"operator");
+            StationEvent(__instance,station!=null?"submitted":submitted!=null?"fallback-foot":"no-operator",
+                weapon,station?.Seat,station?.Gunner);
+            __0=submitted;
+            __state=station;
+        }
+        catch(Exception e){Warning(e);}
+        return true;
+    }
+
+    private static void ChooseContact(AIPlane __instance,ref Spottable? __0)
     {
         var choices=search;
         search=default;
@@ -90,22 +231,31 @@ internal static partial class AircraftGroundAttack
             var ai=__instance;
             if(WorkshopAiIsolation.Active || !ai.HasAIDriver || !Local(ai.veh))return;
             var plane=ai.veh;
+            var original=__0;
             var selected=__0==null?null:GroundUnit(__0);
-            if(__0!=null && Parachute(__0,selected)){__0=null;selected=null;}
+            bool chute=__0!=null && Parachute(__0,selected);
+            var blocked=selected!=null?StationBlock(selected,plane.Pointer):null;
+            if(chute || blocked!=null)
+            {
+                if(blocked!=null)StationEvent(ai,blocked,selected!);
+                __0=null;selected=null;
+            }
             // Let the stock pilot fight aircraft with guns only.
-            if(__0!=null && (__0.IsAirVehicle() || (selected!=null && selected.IsAirVehicle())))return;
+            if(__0!=null && (__0.IsAirVehicle() || (selected!=null && selected.IsAirVehicle())))
+            {Choice(ai,"air",original,__0,0);return;}
             if(choices.Owner!=ai.Pointer)
             {
-                if(!HasRockets(ai))return;
                 choices=new Search(ai);
             }
-            if(!choices.Ready)return;
-            if(__0!=null && Hostile(choices.Side,__0,selected))
+            if(!choices.Ready || (!choices.Stores && blocked==null)){Choice(ai,"stock",original,__0,0,chute?"parachute":"no-stores");return;}
+            if(__0!=null && (selected==null ? FootFailure(__0.TryCast<Soldier>(),choices.Side)==null
+                : Hostile(choices.Side,__0,selected) && selected.IsActive() && !selected.IsEmpty()))
             {
                 if(selected!=null)
                 {
                     // Equal priority: keep a valid stock vehicle or gunner lock.
                     __0=selected.Cast<Spottable>();
+                    Choice(ai,"vehicle",original,__0,0);
                     return;
                 }
                 choices.Foot=__0;
@@ -113,44 +263,160 @@ internal static partial class AircraftGroundAttack
             choices.Consider(plane.CurrentVisibleTarget,true);
             choices.Consider(plane.GetDriver()?.CurrentVisibleTarget,true);
             foreach(var p in passes.Values)
-                if(p.Vehicle!=plane.Pointer && p.Run is {} run && run.ActiveContact(choices.Side))
+                if(p.Vehicle!=plane.Pointer && !p.Suspended &&
+                   (p.Run?.ActiveContact(choices.Side)==true ||
+                    (p.BombUnit!=null && p.BombSide==choices.Side)))
                     choices.Consider(p.Target,false);
             __0=choices.Vehicle!=null?choices.Vehicle.Cast<Spottable>():choices.Foot;
+            if(__0==null && !chute && original!=null)__0=Alternative(choices,original,selected??GroundUnit(original));
+            Choice(ai,"selection",original,__0,0,chute?"parachute":
+                selected!=null?VehicleFailure(selected,choices.Side):
+                original==null?"none":FootFailure(original.TryCast<Soldier>(),choices.Side));
         }
         catch(Exception error){Warning(error);}
     }
 
     // DoAttackTarget can reject a target. Replace the accepted staging point
     // before the first preparingDive rotation, without changing the prefab.
-    private static void Accepted(AIPlane __instance)
+    private static void Accepted(AIPlane __instance,Emplacement? __state)
     {
         var ai=__instance;
-        Reset(ai);
         try
         {
-            if(ai.planeState!=FlightState.preparingDive||!ai.HasAIDriver||!Local(ai.veh))
-            {Observe(ai,"native-selection");return;}
+            var existing=FindPass(ai);
             var target=ai.targetToAttack;
+            if(__state is {} submission)
+                StationEvent(ai,ai.planeState==FlightState.preparingDive && target?.Pointer==submission.Gunner.Pointer
+                    ?"accepted":"rejected",submission.Weapon,submission.Seat,submission.Gunner);
+            if(existing!=null && Diving(ai) && target!=null &&
+                (target.Pointer==existing.Target.Pointer || (__state!=null &&
+                __state.Weapon.Pointer==existing.Target.Pointer && target.Pointer==__state.Gunner.Pointer)))
+            {
+                if(__state!=null && target.Pointer==__state.Gunner.Pointer)
+                {
+                    existing.Station=__state;
+                    ai.targetToAttack=existing.Target;
+                }
+                return;
+            }
+            if(existing!=null)EndPass(ai,existing,"plan-replaced");
+            if(ai.planeState!=FlightState.preparingDive||!ai.HasAIDriver||!Local(ai.veh) || WorkshopAiIsolation.Active)
+            {Observe(ai,"native-selection");return;}
             if(target==null)return;
+            if(__state is {} station && target.Pointer==station.Gunner.Pointer)
+            {
+                if((station.Failure()??StationBlock(station.Weapon,ai.veh.Pointer)) is {} issue)
+                {
+                    StationEvent(ai,"invalid-"+issue,station.Weapon,station.Seat,station.Gunner);
+                    ai.CancelAttackingTarget();return;
+                }
+                target=station.Weapon.Cast<Spottable>();
+                ai.targetToAttack=target;
+                ai.distanceTotarget=(target.GetCenterOfUnit()-ai.veh.transform.position).magnitude;
+                Choice(ai,"emplacement-aim",station.Gunner.Cast<Spottable>(),target,0);
+            }
             var pass=MakePass(ai,target,true);
+            if(__state!=null && target.Pointer==__state.Weapon.Pointer)pass.Station=__state;
+            if(pass.Mode!=DiveMode.BreakOff && !WorkshopAiIsolation.Active)
+            {
+                try{PrepareApproach(ai,target,pass);}
+                catch(Exception e){Warning(e);}
+            }
             Observe(ai,"selected",pass);
             if(pass.Mode==DiveMode.BreakOff){ai.CancelAttackingTarget();return;}
-            passes[ai.Pointer]=pass;
+            passes[pass.Vehicle]=pass;
+            PrepareFootLock(ai,pass);
         }
         catch(Exception e){Warning(e);}
     }
 
+    // Native orders already underway when a pilot becomes local may have
+    // skipped DoAttackTarget. Adopt the live goal once, including its seat.
+    private static Pass RecoverPass(AIPlane ai,Spottable target)
+    {
+        var plane=ai.veh;
+        if(passes.TryGetValue(plane.Pointer,out var held))return held;
+        Emplacement? station=null;
+        var v=GroundUnit(target);
+        if(v!=null && !NativeVehicleViews.Is<MovableVehicle>(v) && !v.IsAirVehicle()
+            && !NativeVehicleViews.Is<VehicleParachute>(v))
+        {
+            station=Operator(ai,v,plane.GetVehicleFaction());
+            if(station==null)
+            {
+                StationEvent(ai,"late-no-operator",v);
+                return passes[plane.Pointer]=new(target,plane.Pointer,DiveMode.BreakOff);
+            }
+            target=v.Cast<Spottable>();
+            ai.targetToAttack=target;
+            ai.distanceTotarget=(v.GetCenterOfUnit()-plane.transform.position).magnitude;
+        }
+        var pass=MakePass(ai,target,ai.planeState==FlightState.preparingDive);
+        pass.Station=station;
+        passes[pass.Vehicle]=pass;
+        Observe(ai,"late-plan",pass);
+        PrepareFootLock(ai,pass);
+        return pass;
+    }
+
     private static void DiveAngle(AIPlane __instance,ref float __result)
     {
-        if(passes.TryGetValue(__instance.Pointer,out var p)&&p.Run is {} run && Diving(__instance))
-            __result=run.Plan.Angle;
+        if(FindPass(__instance) is not {Suspended:false} p || !Diving(__instance))return;
+        if(p.Run is {} run)__result=run.Plan.Angle;
+        else if(p.Mode==DiveMode.Strafe)__result=Math.Min(__result,12f);
+    }
+
+    private static string? BombFailure(AIPlane ai,Pass pass,bool release)
+    {
+        if(!attackTarget.Matches(ai,pass.Target,static a=>a.targetToAttack) &&
+            ai.targetToAttack?.Pointer!=pass.Target.Pointer)return "lock-changed";
+        if(pass.BombUnit is {} unit)
+        {
+            return pass.Station is {} station ? station.Failure():VehicleFailure(unit,pass.BombSide);
+        }
+        // MaintainFootLock already validates the current soldier and swaps
+        // invalid locks. Check again at release, including faction/visibility.
+        return release || pass.Contacts==null
+            ? FootFailure(pass.Target.TryCast<Soldier>(),pass.BombSide):null;
     }
 
     private static bool AllowBombs(VehiclePlane __instance)
     {
-        if(current==null||!passes.TryGetValue(current.Pointer,out var p)||p.Vehicle!=__instance.Pointer)return true;
-        Observe(current,p.Mode==DiveMode.Bomb?"bomb-request":"bomb-blocked",p);
-        return p.Mode==DiveMode.Bomb;
+        if(current==null)return true;
+        if(intercepts.ContainsKey(__instance.Pointer))return false;
+        // Vanilla also invokes DropBombs outside the main release step.
+        // Apply the same veto to subsequent AI drops, never to player input.
+        if(!passes.TryGetValue(__instance.Pointer,out var p) || p.Suspended)
+        {
+            try
+            {
+                if(WorkshopAiIsolation.Active || current.veh?.Pointer!=__instance.Pointer || !Local(__instance))return true;
+                var point=__instance.PredictBombImpactPosition();
+                return FiniteImpact(point) && !FriendlyAt(__instance,__instance.GetVehicleFaction(),point);
+            }
+            catch(Exception e){Warning(e);return false;}
+        }
+        if(p.Mode!=DiveMode.Bomb){Observe(current,"bomb-blocked",p);return false;}
+        // Native Update calls ExitDive immediately after DropBombs even if
+        // the last-moment release check vetoes the drop.
+        try
+        {
+            if(current.planeState!=FlightState.doingDive || current.veh?.Pointer!=p.Vehicle)return false;
+            if(BombFailure(current,p,true) is {} reason)
+            {
+                Observe(current,"bomb-veto:"+reason,p);
+                return false;
+            }
+            var impact=__instance.PredictBombImpactPosition();
+            if(!FiniteImpact(impact) || FriendlyAt(__instance,p.BombSide,impact))
+            {
+                Observe(current,"bomb-veto:impact",p);
+                return false;
+            }
+            Observe(current,"bomb-request",p);
+            return true;
+        }
+        catch(Exception e){Warning(e);return false;}
     }
 
     private static Vehicle? GroundUnit(Spottable target)
@@ -182,19 +448,57 @@ internal static partial class AircraftGroundAttack
     private static Pass MakePass(AIPlane ai,Spottable target,bool staging)
     {
         var plane=ai.veh;
+        var unit=GroundUnit(target);
+        var faction=plane.GetVehicleFaction();
+        Pass Bomb()
+        {
+            var pass=new Pass(target,plane.Pointer,DiveMode.Bomb){BombUnit=unit,BombSide=faction};
+            if(!WorkshopAiIsolation.Active && Local(plane) && plane.GetRigidbody() is {} body && body!=null)
+            {
+                float speed=body.GetPointVelocity(body.worldCenterOfMass).magnitude;
+                pass.BombPower=AirDivePolicy.DivePower(speed);
+                pass.BombSpeed=AirDivePolicy.DiveSpeed(speed,MathF.Sin(MathF.Abs(ai.GetCurrentAttackDiveAngle())*MathF.PI/180f),
+                    (float)RebuiltBallistics.Gravity());
+            }
+            return pass;
+        }
         bool bombs=ai.HasBombsToDeliver();
         var gun=ai.GetPilotGun();
+        // ChooseContact resolves all eligible vehicle and emplacement
+        // candidates before it falls back to a dismounted soldier.
+        bool infantry=unit==null && target.TryCast<Soldier>() is {} foot && FootFailure(foot,faction)==null;
+        bool stores=bombs || (infantry && HasRockets(ai));
+        bool guns=infantry && stores && gun!=null && new PilotLoad(gun,false).Ready!=0;
+        if(guns)
+        {
+            if(AirDivePolicy.InfantryStrafe(infantry,stores,guns,UnityEngine.Random.value))
+            {
+                var strafe=new Pass(target,plane.Pointer,DiveMode.Strafe);
+                if(bombs && staging)
+                {
+                    // A loaded bomb bay would otherwise give this gun pass
+                    // the bomber's steep staging waypoint and pullout height.
+                    var goal=target.GetCenterOfUnit();
+                    var radial=ai.flyTargetPosition-goal;
+                    radial.y=0;
+                    float angle=Math.Min(12f,plane.diveAlignAnge)*Mathf.Deg2Rad;
+                    if(radial.sqrMagnitude>=1)
+                        ai.flyTargetPosition=goal+(radial.normalized*Mathf.Cos(angle)+Vector3.up*Mathf.Sin(angle))*AIPlane.diveAlignDistance;
+                }
+                Observe(ai,"infantry-strafe",strafe);
+                return strafe;
+            }
+            Observe(ai,"infantry-stores");
+        }
         if(gun!=null && Local(plane))
         {
             foreach(var rack in P51Volley.ForGun(gun))
             {
                 if(!rack.IsRocket || rack.Weapon.loadedAmmoCount<=0)continue;
-                var unit=GroundUnit(target);
-                var faction=plane.GetVehicleFaction();
                 var profile=Profile(rack);
                 if(!Hostile(faction,target,unit))return new(target,plane.Pointer,DiveMode.BreakOff);
                 var mode=AirDivePolicy.Choose(bombs,true,bombs?UnityEngine.Random.value:1f);
-                if(mode==DiveMode.Bomb)return new(target,plane.Pointer,mode);
+                if(mode==DiveMode.Bomb)return Bomb();
                 if(mode==DiveMode.Rocket && profile!=null && RebuiltBallistics.Enabled)
                 {
                     var run=RocketRun.Create(ai,target,unit,faction,rack,profile,staging);
@@ -202,10 +506,10 @@ internal static partial class AircraftGroundAttack
                 }
                 Observe(ai,profile==null?"unknown-profile":
                     !RebuiltBallistics.Enabled?"ballistics-off":"no-plan");
-                return new(target,plane.Pointer,bombs?DiveMode.Bomb:DiveMode.BreakOff);
+                return bombs?Bomb():new(target,plane.Pointer,DiveMode.BreakOff);
             }
         }
-        return new(target,plane.Pointer,bombs?DiveMode.Bomb:DiveMode.Strafe);
+        return bombs?Bomb():new(target,plane.Pointer,DiveMode.Strafe);
     }
 
     private static AirRocketProfile? Profile(P51VolleyState rack)
@@ -215,20 +519,25 @@ internal static partial class AircraftGroundAttack
         return AirRocketProfile.For(FinalAmmoTables.BoundAmmoId(data));
     }
 
-    private static int GunSlot(TurretGun gun,bool machineOnly)
+    private static int GunSlot(TurretGun gun,bool randomClass)
     {
         var weapons=gun.weapons;
-        int cannon=-1;
+        int machine=-1,cannon=-1;
         for(int i=0;i<weapons.Length;i++)
         {
             var w=weapons[i];
             if(w==null||w.loadedAmmoCount<=0||P51Volley.ForWeapon(w)?.IsRocket==true)continue;
             var round=w.BulletData;
             if(round==null||round.shellType==ShellType.Rocket||AircraftRocketData.AmmoName(round)!=null)continue;
-            if(round.caliber<20)return i;
-            if(!machineOnly&&cannon<0)cannon=i;
+            if(round.caliber<20)
+            {
+                if(!randomClass)return i;
+                if(machine<0)machine=i;
+            }
+            else if(cannon<0)cannon=i;
         }
-        return cannon;
+        return AirDivePolicy.StrafeSlot(machine,cannon,
+            machine>=0 && cannon>=0 ? UnityEngine.Random.value : 0f);
     }
 
     private static void Select(TurretGun gun,int index)
@@ -241,24 +550,25 @@ internal static partial class AircraftGroundAttack
         gun.selectedAmmo_id=gun.weapons[index].loadedAmmo_id;
     }
 
-    private static void SelectGuns(TurretGun gun,ref bool pressed,bool ground=false)
+    private static void SelectGuns(TurretGun gun,ref bool pressed)
     {
         var weapon=gun.selectedWeapon;
         if(!gun.combinedFireActive && weapon!=null && P51Volley.ForWeapon(weapon)?.IsRocket!=true
-            && weapon.loadedAmmoCount>0 && (ground || weapon.BulletData?.shellType!=ShellType.Rocket))return;
+            && weapon.loadedAmmoCount>0 && weapon.BulletData is {} round && round.shellType!=ShellType.Rocket
+            && AircraftRocketData.AmmoName(round)==null)return;
         if(gun.combinedFireActive && !P51Volley.ForGun(gun).Any(w=>w.IsRocket))
         {
-            if(ground)return;
             bool rocket=false;
-            foreach(var w in gun.weapons)if(w!=null && w.BulletData?.shellType==ShellType.Rocket){rocket=true;break;}
+            foreach(var w in gun.weapons)if(w!=null && w.BulletData is {} data &&
+                (data.shellType==ShellType.Rocket || AircraftRocketData.AmmoName(data)!=null)){rocket=true;break;}
             if(!rocket)return;
         }
         int index=GunSlot(gun,false);
         if(index>=0)Select(gun,index);else pressed=false;
     }
 
-    // A stock launcher can survive a profile mismatch. Permit the stock selection
-    // only during a live ground pass, even if the gun fires after AIPlane.Update.
+    // A strafe can now carry live stores. Never dispatch a stock rocket
+    // through a gun request. Managed rockets use Authorize below.
     internal static bool AllowStockShot(TurretGun gun,TurretWeapon weapon,Soldier? shooter,bool fake)
     {
         if(fake || !installed || WorkshopAiIsolation.Active)return true;
@@ -269,14 +579,11 @@ internal static partial class AircraftGroundAttack
             if(root==null || !NativeVehicleViews.Is<VehiclePlane>(root))return true;
             var data=weapon.BulletData;
             if(data==null || (data.shellType!=ShellType.Rocket && AircraftRocketData.AmmoName(data)==null))
-                return pursuits.Count==0 || AllowAirShot(root.Pointer,gun,weapon,shooter,Time.time);
+                return pursuits.Count==0 || AllowAirShot(root.Pointer,gun,weapon,shooter,Time.time,stock:true);
             rocket=true;
             if(WorkshopAiIsolation.Exempt(root) || (shooter!=null && !shooter.IsAI()))return true;
             var plane=NativeVehicleViews.As<VehiclePlane>(root);
             if(plane==null || !Local(plane))return true;
-            foreach(var pass in passes.Values)
-                if(pass.Vehicle==root.Pointer && pass.Mode==DiveMode.Strafe && pass.Target!=null)
-                    return Hostile(root.GetVehicleFaction(),pass.Target,GroundUnit(pass.Target));
             return false;
         }
         catch(Exception e){Warning(e);return !rocket;}
@@ -293,8 +600,10 @@ internal static partial class AircraftGroundAttack
             if(WorkshopAiIsolation.Exempt(rack.Vehicle))return true;
             if(pilot==null)return rack.Vehicle==null || !rack.Vehicle.IsLocalAIDriving();
             if(!pilot.IsAI())return true;
+            if(rack.Vehicle!=null && pursuits.TryGetValue(rack.Vehicle.Pointer,out var air) && air.Engaged)
+                return CanAirLaunch(air,rack,pilot,active);
             foreach(var p in passes.Values)
-                if(p.Run is {} run && run.Rack==rack && run.CanLaunch(pilot,active))
+                if(!p.Suspended && p.Run is {} run && run.Rack==rack && run.CanLaunch(pilot,active))
                 {authorized=run;return true;}
         }
         catch(Exception e){Warning(e);}
@@ -304,40 +613,39 @@ internal static partial class AircraftGroundAttack
     internal sealed partial class RocketRun
     {
         partial void Gate(string reason);
-        private readonly AIPlane ai;
+        partial void PathContact(Collider collider,Vector3 hit,Vector3 predicted,float offset,string verdict);
+        private AIPlane ai;
         private readonly VehiclePlane plane;
         private readonly Soldier pilot;
-        private readonly Spottable target;
+        private Spottable target;
         private readonly Vehicle? unit;
-        private readonly bool armor,precision;
+        private readonly bool precision;
         private readonly string faction;
         internal readonly P51VolleyState Rack;
         private readonly AirRocketProfile profile;
         private readonly int slot;
         private readonly AirDivePolicy.Salvo salvo=new();
+        private int strafeSlot=-2;
+        private bool strafeCannon;
         internal readonly AirDivePolicy.Plan Plan;
         private readonly float radius;
-        private readonly Vector3 locked;
         internal bool ActiveContact(string side)=>side==faction && !abort && !salvo.Done
             && ai!=null && plane!=null && Diving(ai) && unit!=null && ai.targetToAttack?.Pointer==target.Pointer;
-        private float nextGuide,started=-1,firstTime;
+        private float retryAt,nextGuide,started=-1,firstTime;
         private int firingGun=-1;
         private bool rocketRequested,stop,abort;
         private int request=-1,rail=-1,ammo;
         private Vector3 correction;
         private float miss=float.PositiveInfinity;
-        private static Il2CppReferenceArray<Collider>? nearby;
         private static Il2CppStructArray<RaycastHit>? hits;
 
         private RocketRun(AIPlane ai,Spottable target,Vehicle? unit,string faction,P51VolleyState rack,
             AirRocketProfile profile,AirDivePolicy.Plan plan,int slot,Soldier pilot)
         {
             this.ai=ai;plane=ai.veh;this.pilot=pilot;this.target=target;this.unit=unit;
-            armor=Armor(unit);
-            precision=armor || (profile==AirRocketProfile.Rbs && unit!=null && FixedWeapon(
+            precision=Armor(unit) || (profile==AirRocketProfile.Rbs && unit!=null && FixedWeapon(
                 string.IsNullOrEmpty(unit.name_id)?unit.gameObject.name:unit.name_id));
             this.faction=faction;Rack=rack;this.profile=profile;Plan=plan;this.slot=slot;
-            locked=unit!=null?unit.GetCenterOfUnit():target.GetCenterOfUnit();
             radius=FinalAmmoTables.Definition(profile.Id).Radius;
             ammo=rack.Weapon.loadedAmmoCount;
         }
@@ -371,17 +679,19 @@ internal static partial class AircraftGroundAttack
             var run=new RocketRun(ai,target,unit,faction,rack,profile,plan.Value,slot,pilot);
             if(staging)
             {
-                var offset=ai.flyTargetPosition-run.locked;
+                var anchor=run.Point();
+                var offset=ai.flyTargetPosition-anchor;
                 offset.y=0;
                 if(offset.sqrMagnitude<1){Observe(ai,"no-staging-direction");return null;}
                 Observe(ai,"native-waypoint");
                 float angle=plan.Value.Angle*Mathf.Deg2Rad;
-                ai.flyTargetPosition=run.locked+(offset.normalized*Mathf.Cos(angle)+Vector3.up*Mathf.Sin(angle))*AIPlane.diveAlignDistance;
+                ai.flyTargetPosition=anchor+(offset.normalized*Mathf.Cos(angle)+Vector3.up*Mathf.Sin(angle))*AIPlane.diveAlignDistance;
             }
             return run;
         }
-        internal void BeginFrame()
+        internal void BeginFrame(AIPlane owner)
         {
+            ai=owner;
             request=-1;
             rocketRequested=false;
             if(!stop)return;
@@ -391,15 +701,44 @@ internal static partial class AircraftGroundAttack
             Rack.Gun.StopFire();
         }
 
-        private bool Valid()=>!abort && !salvo.Done && ai!=null && plane!=null && pilot!=null &&
-            ai.planeState==FlightState.doingDive && ai.veh?.Pointer==plane.Pointer && Local(plane) &&
-            plane.GetDriver()?.Pointer==pilot.Pointer && pilot.IsAI() &&
-            (attackTarget.Matches(ai,target,static a=>a.targetToAttack) || ai.targetToAttack?.Pointer==target.Pointer) &&
-            Hostile(faction,target,unit) && plane.GetVehicleFaction()==faction &&
-            ammo>0 && ammo==Rack.Weapon.loadedAmmoCount &&
-            Rack.Gun!=null && P51Volley.ForWeapon(Rack.Weapon)==Rack && Profile(Rack)==profile && RebuiltBallistics.Enabled;
+        internal bool PendingRelease=>!abort && !salvo.Done && Rack.Weapon.loadedAmmoCount>0;
+        internal bool MaySwitch=>unit is null && !abort && !salvo.Done && salvo.Fired==0;
+        internal void Retarget(Spottable next)
+        {
+            target=next;
+            correction=default;miss=float.PositiveInfinity;retryAt=nextGuide=0;
+            request=-1;rocketRequested=false;rail=-1;
+            Gate("new-contact");
+        }
 
-        private Vector3 Point()=>armor?unit!.GetCenterOfUnit():locked;
+        private string? InvalidReason()
+        {
+            if(abort)return "aborted";
+            if(salvo.Done)return "salvo-complete";
+            if(ai==null || plane==null || ai.veh?.Pointer!=plane.Pointer)return "lost-plane";
+            if(ai.planeState!=FlightState.doingDive)return "left-dive";
+            if(!Local(plane))return "not-local-ai";
+            if(pilot==null || plane.GetDriver()?.Pointer!=pilot.Pointer || !pilot.IsAI())return "pilot-changed";
+            if(!attackTarget.Matches(ai,target,static a=>a.targetToAttack) && ai.targetToAttack?.Pointer!=target.Pointer)
+                return "lock-changed";
+            if(FindPass(ai)?.Station is {} station)
+            {
+                if(station.Failure() is {} reason)return reason;
+            }
+            else if(!Hostile(faction,target,unit))
+                return unit is null ? FootFailure(target.TryCast<Soldier>(),faction)??"invalid-foot"
+                    : VehicleFailure(unit,faction)??"invalid-vehicle";
+            if(plane.GetVehicleFaction()!=faction)return "pilot-faction";
+            if(ammo<=0)return "empty-rack";
+            if(Rack.Gun==null || P51Volley.ForWeapon(Rack.Weapon)!=Rack)return "rack-changed";
+            if(ammo!=Rack.Weapon.loadedAmmoCount)return "ammo-changed";
+            if(Profile(Rack)!=profile)return "profile-changed";
+            return RebuiltBallistics.Enabled?null:"ballistics-off";
+        }
+
+        // Only the outbound waypoint is fixed. Both Guide and CanLaunch
+        // sample the live center, even between the two shots of the pair.
+        private Vector3 Point()=>unit!=null?unit.GetCenterOfUnit():target.GetCenterOfUnit();
 
         private bool Solve(int barrel,Vector3 goal,out AirDivePolicy.Solution solution,out Vector3 origin,out Vector3 dir)
         {
@@ -408,7 +747,14 @@ internal static partial class AircraftGroundAttack
             AircraftLaunchSafety.CorrectLaunch(plane,ref origin,ref dir);
             var carrier=plane.GetRigidbody().GetPointVelocity(origin);
             var velocity=Vector3.zero;
-            if(armor && unit!.GetRigidbody() is {} body && body!=null)velocity=body.GetPointVelocity(goal);
+            if(unit!=null)
+            {
+                if(NativeVehicleViews.Is<MovableVehicle>(unit) && unit.GetRigidbody() is {} body && body!=null)
+                    velocity=body.GetPointVelocity(goal);
+            }
+            else if(target.TryCast<Soldier>() is {} foot && foot!=null)
+                velocity=foot.GetCurrentVelocity();
+            if(!float.IsFinite(velocity.sqrMagnitude))velocity=Vector3.zero;
             return AirDivePolicy.Predict(profile,N(dir)*Rack.Weapon.BulletData.ActualSpeed,N(carrier),
                 (float)RebuiltBallistics.Gravity(),N(goal-origin),N(velocity),out solution);
         }
@@ -423,12 +769,13 @@ internal static partial class AircraftGroundAttack
         // Fixed emplacements use the same RBS aim tolerance, with no moving-body lead.
         private float Tolerance=>precision?3.5f:Math.Clamp(radius*.65f,4,6);
 
-        internal void Guide(ref Quaternion rotation)
+        internal void Guide(ref Quaternion rotation,ref DiveAlignment alignment)
         {
             float now=Time.time;
             if(started<0)started=now;
-            if(!Valid()||now-started>24 || (salvo.Fired>0 && now-firstTime>1.1f))
-            {Gate(now-started>24?"dive-timeout":salvo.Fired>0&&now-firstTime>1.1f?"pair-timeout":"invalid-run");Abort(ref rotation);return;}
+            var invalid=InvalidReason();
+            if(invalid!=null||now-started>24 || (salvo.Fired>0 && now-firstTime>1.1f))
+            {if(!abort)Gate(invalid??(now-started>24?"dive-timeout":"pair-timeout"));Abort(ref rotation);return;}
             var tr=plane.transform;
             var goal=Point();
             var delta=goal-tr.position;
@@ -440,7 +787,7 @@ internal static partial class AircraftGroundAttack
             float floor=Plan.Floor+Math.Max(15,descent*.45f);
             if(height<=floor||range<150||!float.IsFinite(range))
             {Gate(height<=floor?"pullout-height":"too-close");Abort(ref rotation);return;}
-            plane.SetMoveDir(new Vector2(0,Math.Clamp(Plan.Throttle+(Plan.Speed-v.magnitude)*.002f,.85f,1)));
+            plane.SetMoveDir(new Vector2(0,AirDivePolicy.DiveCommand(Plan.Throttle,Plan.Speed,v.magnitude)));
             float until=descent>1?(height-Plan.Height)/descent:float.PositiveInfinity;
             if(now>=nextGuide)
             {
@@ -462,11 +809,30 @@ internal static partial class AircraftGroundAttack
             rotation=ai.RotationTo(goal+correction*range);
             if(until>0)
             {
-                if(salvo.Fired==0 && Vector3.Dot(tr.forward,delta.normalized)>.996f && salvo.Guns(now,until))
-                    request=GunSlot(Rack.Gun,true);
+                bool stable=alignment.Update(now,N(tr.forward),N(v),N(delta));
+                if(salvo.Fired==0 && until<=1.5f && stable)
+                {
+                    // Commit once per approach, even while waiting for the shorter cannon window.
+                    if(strafeSlot==-2)
+                    {
+                        strafeSlot=GunSlot(Rack.Gun,true);
+                        strafeCannon=strafeSlot>=0 && Rack.Gun.weapons[strafeSlot].BulletData.caliber>=20;
+                    }
+                    if(strafeSlot>=0 && salvo.Guns(now,until,strafeCannon))
+                    {
+                        if(FriendlyAhead(plane,faction))
+                        {
+                            if(firingGun>=0)SilencePilot(ai);
+                            Gate("strafe-friendly");return;
+                        }
+                        request=strafeSlot;
+                    }
+                }
                 Gate(descent<=1?"not-descending":request>=0?"guns":until>1.5f?"approach":"pre-release");
                 return;
             }
+            // Guidance, timeouts and the pull-out floor remain active while waiting.
+            if(now<retryAt)return;
             Gate(now<salvo.Next||now<Rack.Weapon.nextAvailableShot?"cooldown":range>Plan.Range*1.25f?"range":
                 !float.IsFinite(miss)?"no-solution":miss>Tolerance?"aim-error":"waiting-rack");
             if(!float.IsFinite(until)||now<salvo.Next||now<Rack.Weapon.nextAvailableShot||
@@ -483,7 +849,7 @@ internal static partial class AircraftGroundAttack
             var gun=Rack.Gun;
             if(firingGun>=0 && firingGun!=request)
             {
-                // Stop the pending stagger wave at the end of the 1.5 s window.
+                // Stop the pending stagger wave at the end of the strafe window.
                 if(P51Volley.ForWeapon(gun.weapons[firingGun]) is {} firing)
                     P51Volley.CancelStagger(firing);
                 firingGun=-1;
@@ -493,11 +859,15 @@ internal static partial class AircraftGroundAttack
             Select(gun,request);
             rocketRequested=request==slot;
             gun.SetGunTriggerPressed(true,pilot);
+#if AIR_DECISIONS
+            if(!rocketRequested && FindPass(ai) is {Station:not null} pass)StationTrigger(ai,pass,true);
+#endif
         }
 
         internal bool CanLaunch(Soldier who,int[] active)
         {
-            if(!rocketRequested || who.Pointer!=pilot.Pointer || !Valid() || Time.time<salvo.Next ||
+            if(InvalidReason() is {} problem){if(!abort)Gate(problem);return false;}
+            if(!rocketRequested || who.Pointer!=pilot.Pointer || Time.time<salvo.Next ||
                AirDivePolicy.Peek(Rack.Spec.Barrels,active,Rack.NextBarrel)!=rail || Rack.Gun.combinedFireActive ||
                Rack.Gun.selectedWeapon_id!=slot){Gate("dispatch-mismatch");return false;}
             rocketRequested=false;
@@ -505,8 +875,12 @@ internal static partial class AircraftGroundAttack
             if(!Solve(rail,goal,out var sol,out var origin,out _)||sol.Miss.Length()>Tolerance)
             {Observe(ai,"release-aim-error");return false;}
             if(origin.y-goal.y<=Plan.Floor+12){Observe(ai,"release-too-low");return false;}
-            if(!Safe(origin,sol)){Observe(ai,"unsafe");abort=true;return false;}
-            return true;
+            if(Safe(origin,sol))return true;
+            // Do not latch the trigger or spend a salvo slot on a vetoed launch.
+            Rack.Gun.pressTriggerRequest=false;
+            retryAt=Time.time+.08f;
+            nextGuide=0;
+            return false;
         }
 
         private static Vehicle? Owner(Collider c)
@@ -515,28 +889,22 @@ internal static partial class AircraftGroundAttack
             return part!=null && part.rootVeh!=null?part.rootVeh:c.GetComponentInParent<Vehicle>();
         }
 
-        private bool Friendly(Collider c)
-        {
-            var soldier=c.GetComponentInParent<Soldier>()??c.GetComponentInParent<BodyPart>()?.unit?.TryCast<Soldier>();
-            if(soldier!=null)return soldier.IsAlive&&!ResourcesManager.IsEnemyFaction(faction,soldier.faction);
-            var vehicle=Owner(c);
-            return vehicle!=null && vehicle.life>0 && !ResourcesManager.IsEnemyFaction(faction,vehicle.GetVehicleFaction());
-        }
-
         // Only at a real release. A single center ray misses hills beneath a
         // curved path. Include the short distance from aim height to ground.
         private bool Safe(Vector3 origin,AirDivePolicy.Solution solution)
         {
             int mask=ResourcesManager.bulletMask;
             var buffer=hits??=new Il2CppStructArray<RaycastHit>(48);
-            float end=solution.Time+.05f;
-            int steps=Math.Clamp((int)Math.Ceiling(end/.16f),4,24);
-            var impact=origin+U(solution.Impact);
+            int steps=Math.Clamp((int)Math.Ceiling(solution.Time/.16f),4,24);
+            var predicted=origin+U(solution.Impact);
+            var impact=predicted;
             var from=origin;
-            bool contact=false;
-            for(int i=1;i<=steps&&!contact;i++)
+            Collider? first=null;
+            float offset=0;
+            for(int i=1;i<=steps+1;i++)
             {
-                var to=origin+U(AirDivePolicy.PathPoint(end*i/steps));
+                var to=i==steps ? predicted : origin+U(AirDivePolicy.PathPoint(
+                    i>steps ? solution.Time+.05f : solution.Time*i/steps));
                 var segment=to-from;
                 float length=segment.magnitude;
                 int count=Physics.RaycastNonAlloc(new Ray(from,segment.normalized),buffer,length,mask,QueryTriggerInteraction.Ignore);
@@ -547,24 +915,24 @@ internal static partial class AircraftGroundAttack
                 {
                     var hit=buffer[j];var c=hit.collider;
                     if(c==null||hit.distance>=nearest||Owner(c)?.Pointer==plane.Pointer)continue;
-                    nearest=hit.distance;point=hit.point;
+                    nearest=hit.distance;point=hit.point;first=c;
                 }
                 if(float.IsFinite(nearest))
                 {
-                    if((point-impact).magnitude>Math.Max(radius,8)){Gate("path-obstructed");return false;}
-                    impact=point;contact=true;
+                    impact=point;
+                    offset=(i>steps?1f:-1f)*(point-predicted).magnitude;
+                    break;
                 }
                 from=to;
             }
-            var all=nearby??=new Il2CppReferenceArray<Collider>(256);
-            int n=Physics.OverlapSphereNonAlloc(impact,radius,all,mask,QueryTriggerInteraction.Ignore);
-            if(n==all.Length){Gate("overlap-overflow");return false;}
-            for(int i=0;i<n;i++)
-            {
-                var c=all[i];
-                if(c!=null&&Friendly(c)){Gate("friendly-near-impact");return false;}
-            }
-            return true;
+            // Always check friends at the actual first impact, including the
+            // short ground probe after crossing the predicted target plane.
+            bool friendly=FriendlyAt(plane,faction,impact);
+            bool blocked=AirDivePolicy.BlocksRocket(offset,radius);
+            if(friendly||blocked)Gate(friendly?"friendly-near-impact":"path-obstructed");
+            if(first!=null)PathContact(first,impact,predicted,offset,
+                friendly?"friendly":blocked?"blocked":offset>0?"beyond":"near");
+            return !friendly&&!blocked;
         }
 
         internal void Dispatched(int before,int cursor)

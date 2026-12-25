@@ -29,6 +29,7 @@ internal static partial class RebuiltBallistics
         // Vehicle implementations only return the center and need no hook.
         h.Patch(AccessTools.DeclaredMethod(typeof(MovableVehicle),nameof(MovableVehicle.PredictCenterOfUnit)),
             prefix:new HarmonyMethod(typeof(RebuiltBallistics),nameof(BeforePrediction)),
+            postfix:new HarmonyMethod(typeof(RebuiltBallistics),nameof(AfterPrediction)),
             finalizer:new HarmonyMethod(typeof(RebuiltBallistics),nameof(EndPrediction)));
     }
     private static void BeforeZeroing(TurretGun __instance,out Host? __state)
@@ -39,10 +40,11 @@ internal static partial class RebuiltBallistics
     private static void BeforeAi(TurretAI __instance,out Host? __state)
     {
         __state=aim;aim=null;if(!enabled)return;
-        if(aiHosts.TryGetValue(__instance.Pointer,out var host)){aim=host;return;}
+        if(aiHosts.TryGetValue(__instance.Pointer,out var host)){aim=host;if(host!=null)host.Solved=false;return;}
         try{
             var turret=__instance.turret?.TryCast<TurretGun>();host=turret==null?null:Resolve(turret);
-            if(turret!=null&&aiHosts.Count<2048)aiHosts[__instance.Pointer]=host;aim=host;
+            if(host!=null)host.Solved=false;
+            if(host?.Vehicle!=null&&aiHosts.Count<2048)aiHosts[__instance.Pointer]=host;aim=host;
         }catch(Exception e){Fail(IntPtr.Zero,e);}
     }
     private static Exception? EndAim(Exception? __exception,Host? __state){aim=__state;return __exception;}
@@ -98,27 +100,52 @@ internal static partial class RebuiltBallistics
         var s=LeadAt(p,speed,(float)Gravity(),range,height);
         return s.Reachable?(float)(s.Time*speed):distance;
     }
-    internal static Vector3 PilotLead(TurretGun gun,TurretWeapon? weapon,VehiclePlane target,float distance)
+    internal static Vector3 PilotLead(VehiclePlane plane,TurretGun gun,TurretWeapon? weapon,VehiclePlane target,float distance)
     {
         var round=weapon?.BulletData;
         // TurretAI's unarmed fallback keeps tracking while reloading.
         float speed=round?.ActualSpeed??500f;
         if(!float.IsFinite(speed)||speed<=0)speed=500f;
-        if(enabled && round!=null && FindProfile(round) is {} profile)
-            distance=LeadDistance(profile,weapon?.firePos?.position??gun.LookPos(),target,distance,speed);
         predictionDepth++;
-        try{return target.PredictCenterOfUnit(distance,speed);}
+        try
+        {
+            var native=target.PredictCenterOfUnit(distance,speed);
+            if(Enabled && weapon!=null && round!=null)
+            {
+                try
+                {
+                    if(AirLead(plane,gun,weapon,round,speed,distance,target.GetCenterOfUnit(),native,true,out var result))
+                        return result;
+                }
+                catch(Exception e){WarnAir(e);}
+            }
+            return native;
+        }
         finally{predictionDepth--;}
     }
     private static void BeforePrediction(MovableVehicle __instance,ref float __0,float __1,out int __state)
     {
         __state=-1;if(!enabled||aim==null)return;
         __state=predictionDepth++;if(__state!=0)return;
+        if(aim.Plane!=null){aim.Solved=false;return;}
         try{
             if(AimProfile() is not {} p)return;
             var origin=aim.Gun.selectedWeapon?.firePos?.position??aim.Gun.LookPos();
             __0=LeadDistance(p,origin,__instance,__0,__1);
         }catch(Exception e){Fail(IntPtr.Zero,e);}
+    }
+    private static void AfterPrediction(MovableVehicle __instance,float __0,float __1,ref Vector3 __result,int __state)
+    {
+        if(__state!=0 || !Enabled || aim is not {} host || host.Plane==null)return;
+        try
+        {
+            var weapon=host.Gun.selectedWeapon;
+            var round=weapon?.BulletData;
+            if(weapon!=null && round!=null && AirLead(host.Plane,host.Gun,weapon,round,__1,__0,
+                __instance.GetCenterOfUnit(),__result,false,out var predicted))
+            {__result=predicted;host.Solved=true;}
+        }
+        catch(Exception e){WarnAir(e);}
     }
     private static Exception? EndPrediction(Exception? __exception,int __state)
     {if(__state>=0)predictionDepth=__state;return __exception;}

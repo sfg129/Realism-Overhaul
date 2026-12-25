@@ -339,8 +339,17 @@ internal static class T34VolumeArmor
             if(found)normal=NV.TransformNormal(localNormal,NM.Transpose(worldToMesh));
             else
             {
-                if(!binding.Geometry.Capture.NearSurface(NV.Transform(hit,ownerInverse),worldToMesh,worldDirection,out normal))
-                    throw new InvalidDataException($"No nearby volume entry: {binding.Geometry.root}/{binding.Geometry.id} local={NV.Transform(hit,ownerInverse)} dir={NV.TransformNormal(ray,ownerInverse)}");
+                var local=NV.Transform(hit,ownerInverse);
+                if(!binding.Geometry.Capture.NearSurface(local,worldToMesh,worldDirection,out normal))
+                {
+                    var incoming=NV.TransformNormal(ray,ownerInverse);
+                    if(binding.Geometry.root is not ("Panzer v Panther" or "Panzer v Panther Winter"
+                            or "Panzer V Panther A" or "Panzer V Panther A ZM")
+                        || !binding.Geometry.id.EndsWith("/gun_mask_01_dm",StringComparison.Ordinal)
+                        || !binding.Geometry.Capture.MaskEntryNormal(local,incoming,out var entryNormal))
+                        throw new InvalidDataException($"No nearby volume entry: {binding.Geometry.root}/{binding.Geometry.id} local={local} dir={incoming}");
+                    normal=NV.TransformNormal(entryNormal,NM.Transpose(worldToMesh));
+                }
                 if(NV.Dot(normal,worldDirection)>.0001f)
                     return new(binding.Part.Pointer,0,0,false,true,WorldPoint:worldPoint,WorldDirection:worldDirection,ExitGuard:true);
             }

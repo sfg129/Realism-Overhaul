@@ -45,6 +45,9 @@ internal sealed class LowAngleResistance
     // Bound once by RO ammo id. Explicit preset overrides come from the
     // referenced projectile, regardless of its translated name or shell type.
     // Three-node kinetic profiles with no WT preset use the ordinary AP shape.
+    internal ArmorRicochet Ricochet => this == APCR ? ArmorRicochet.APCR
+        : this == APC || this == APBC ? ArmorRicochet.APBC : ArmorRicochet.AP;
+
     internal static LowAngleResistance For(string id) => id switch
     {
         "152mm_zis53_aphe" or "37mm_sa38_apc" or "40mm_2pounder_ap" or

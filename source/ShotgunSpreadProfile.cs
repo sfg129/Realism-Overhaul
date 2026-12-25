@@ -6,7 +6,7 @@ internal static class ShotgunSpreadProfile
 {
     // Native spread samples two axes independently. These are full widths
     // on each axis, not a half angle and not a guaranteed nine-pellet diameter.
-    internal const float NearMoa = 80f,MiddleMoa = 100f,FarMoa = 120f;
+    internal const float NearMoa = 60f,MiddleMoa = 75f,FarMoa = 90f;
     internal const float NearHalfDegrees = NearMoa / 120f;
     internal const float FirstDistance = 10f,SecondDistance = 25f;
     internal static float HalfRadians(float moa) => moa * MathF.PI / (180f * 120f);

@@ -17,7 +17,7 @@ internal sealed class AircraftAudioChannel
     private readonly GunTailVoice? decay;
     private readonly AircraftScheduledShots? scheduledShots;
     internal AircraftAudioChannel(AudioSource source, AudioClip? attack, AudioClip loop, AudioClip? tail, bool eventShots = false, float eventAttackGain = 1f, bool autoRelease = false, bool useScheduledShots = true)
-    { this.source = source; this.attack = attack; this.loop = loop; this.tail = tail; this.eventShots = eventShots; this.eventAttackGain = eventAttackGain; this.autoRelease = autoRelease;
+    { this.source = source; this.attack = SoundOverride.Optional(attack); this.loop = SoundOverride.Voice(loop); this.tail = SoundOverride.Optional(tail); this.eventShots = eventShots; this.eventAttackGain = eventAttackGain; this.autoRelease = autoRelease;
         // The clean cannon tail starts well after the recorded burst.
         // Compensate the lower level of this late section only.
         releaseGain = tail != null && tail.name.EndsWith("FLAK38_Fire_End", StringComparison.Ordinal) ? 1.8f : 1f;

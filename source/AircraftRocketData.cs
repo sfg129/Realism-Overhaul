@@ -116,13 +116,7 @@ internal static class AircraftRocketData
     internal static void Bind(P51VolleyState state)
     {
         if (state.Vehicle==null) return;
-        // Reapplied by volley registration and ApplyData. Keep the override on
-        // the live aircraft weapon, including HVAR profiles without a projectile
-        // replacement; ground 114mm launchers keep their own spread.
-        if (state.Vehicle.TryCast<VehiclePlane>() != null
-            && AircraftRocketPolicy.Dispersion(state.Spec.Weapon) is float spread)
-            state.Weapon.dispersionAngle = spread;
-        if (!Ready) return;
+        if (!state.IsRocket) return;
         var profile=CampaignAircraft.ProfileName(state.Vehicle);
         if(state.Spec.Weapon=="TWD_127_hvar_rocket")
         {
@@ -131,6 +125,11 @@ internal static class AircraftRocketData
             if(plane==AircraftVariantNames.MustangHvar)profile=CampaignAircraft.MustangLoadout(state.Vehicle);
         }
         var id=For(profile,state.Spec.Weapon) ?? For(state.Vehicle.gameObject.name,state.Spec.Weapon);
+        // Prefer the selected projectile over the donor weapon name. Keep
+        // this value through both cached registration and native ApplyData.
+        state.RocketSpread=TableDispersion.Mounted(id=="er2_air_m8_he"?"P51D20M8":"",state.Spec.Weapon);
+        if(state.RocketSpread is float spread)state.Weapon.dispersionAngle=spread;
+        if (!Ready) return;
         if (id==null || !MappedResources.bullets.TryGetValue(id,out var expected)) return;
         var weapon=state.Weapon; var source=weapon.ammos;
         if (source==null || source.Length==0) source=weapon.data?.ammos;

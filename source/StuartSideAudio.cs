@@ -25,6 +25,8 @@ internal static class StuartSideAudio
             // Actual paired M1919 recording, not the filtered AN/M2 loop.
             bank=AircraftAudioBank.Get(weapon, AircraftAudioPolicy.Thirty with { Rpm=400, Barrels=2 },
                 weapon.fireSound_loop, weapon.fireSound_distance_loop);
+            var sounds=SoundOverride.Sounds.Read(weapon).Protected();
+            sounds.Write(weapon);
             nearEnd=weapon.fireSound_tail.Pointer;farEnd=weapon.fireSound_distance_tail.Pointer;
             decays=voices.Select(v=>new GunTailVoice(v)).ToArray();
         }
@@ -36,15 +38,15 @@ internal static class StuartSideAudio
             bool playing=Master.isPlaying;
             var clip=playing ? Master.clip?.Pointer ?? IntPtr.Zero : IntPtr.Zero;
             bool ending=clip==nearEnd || clip==farEnd;
-            if(playing)lastLevel=Master.volume*.5f;
+            if(playing)lastLevel=SoundOverride.Gain(Master.volume,SavableData.Settings.system.fxsVolume,.25f)*.5f;
             for(int i=0;i<Voices.Length;i++)
             {
                 var voice=Voices[i];
-                if(!ending)Mirror(Master,voice,OriginalMute);
+                if(!ending)Mirror(Master,voice,false);
                 else
                 {
                     if(voice.isPlaying)voice.Stop();
-                    voice.mute=OriginalMute;voice.spatialBlend=Master.spatialBlend;voice.priority=Master.priority;
+                    voice.mute=false;voice.spatialBlend=Master.spatialBlend;voice.priority=Master.priority;
                     if(!pause && !inRelease)
                         decays[i].Play(voice,clip==nearEnd?bank.NearTail:bank.FarTail,lastLevel,ResourcesManager.TimeScalePitch);
                 }
@@ -86,6 +88,7 @@ internal static class StuartSideAudio
             var right=vehicle.transform.InverseTransformPoint(positions[1].position);
             if(left.x*right.x>=0||Math.Abs(left.x-right.x)<1)throw new CompatibilityMismatchException("Side gun muzzle layout changed");
             foreach(var muzzle in positions)voices.Add(Create(master,muzzle));
+            SoundOverride.Native(weapon!).Write(weapon!);
             var pair=new Pair(gun,vehicle,master,voices.ToArray(),weapon!);
             Compatibility.Report("StuartSideAudio",vehicle.name_id,"APPLIED",$"paired native recording;two physical emitters X={left.x:F3}/{right.x:F3};gain=0.5 each;native timing/rate/ammunition retained");
             // Do not silence native playback until both voices have been created.
@@ -104,14 +107,14 @@ internal static class StuartSideAudio
         try
         {
             var voice=go.AddComponent<AudioSource>();voice.playOnAwake=false;voice.volume=0;
-            voice.outputAudioMixerGroup=master.outputAudioMixerGroup;voice.rolloffMode=master.rolloffMode;
+            voice.rolloffMode=master.rolloffMode;
             foreach(var curve in new[]{AudioSourceCurveType.CustomRolloff,AudioSourceCurveType.SpatialBlend,AudioSourceCurveType.Spread,AudioSourceCurveType.ReverbZoneMix})
             {var value=master.GetCustomCurve(curve);if(value!=null&&value.length>0)voice.SetCustomCurve(curve,value);}
             voice.minDistance=master.minDistance;voice.maxDistance=master.maxDistance;
             voice.spread=master.spread;voice.dopplerLevel=master.dopplerLevel;voice.reverbZoneMix=master.reverbZoneMix;
             voice.bypassEffects=master.bypassEffects;voice.bypassListenerEffects=master.bypassListenerEffects;
             voice.bypassReverbZones=master.bypassReverbZones;voice.ignoreListenerPause=master.ignoreListenerPause;
-            voice.ignoreListenerVolume=master.ignoreListenerVolume;
+            SoundOverride.Isolate(voice);
             AircraftAudioSpatial.Bind(voice,muzzle);
             return voice;
         }
@@ -119,7 +122,7 @@ internal static class StuartSideAudio
     }
     internal static void Mirror(AudioSource master,AudioSource voice,bool originalMute)
     {
-        voice.mute=originalMute;voice.volume=master.volume*.5f;voice.pitch=master.pitch;
+        voice.mute=originalMute;voice.volume=SoundOverride.Gain(master.volume,SavableData.Settings.system.fxsVolume,.25f)*.5f;voice.pitch=master.pitch;
         voice.spatialBlend=master.spatialBlend;voice.panStereo=0;voice.priority=master.priority;
         if(!master.isPlaying||master.clip==null){if(voice.isPlaying)voice.Stop();return;}
         var clip=master.clip;bool changed=voice.clip?.Pointer!=clip.Pointer;

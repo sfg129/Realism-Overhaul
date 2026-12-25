@@ -10,13 +10,15 @@ internal static partial class AircraftGroundAttack
 {
     private static AircraftDecisionLog? flightLog;
     private static bool traceWarned;
+    private static int nextPass;
     private const string Header=
         "time\tframe\tplane\tmodel\tfaction\tevent\tstate\tstateSec\tmode\ttarget\ttargetModel\tarmor\tfollow\tswitchIn"+
         "\tx\ty\tz\tspeed\tvy\theading\tpitch\tthrottle\tcommand\tmaxHeight\tengine\tgear\tactive"+
         "\twpX\twpY\twpZ\twpDist\twpHoriz\twpDY\twpAngle\twpClosing\twpBest"+
         "\tgoalX\tgoalY\tgoalZ\tgoalDist\tgoalHeight\tgoalAngle\tbombs\tweaponSlot\ttrigger\tammoBySlot"+
         "\tprofile\tangle\tplannedSpeed\tlaunchHeight\tlaunchRange\tfloor\teta\trail\tmiss\ttolerance\treqSlot\tshots\tgate"+
-        "\tpreviousGate\tpulloutFloor\tlaunchRequests\texitRemaining\tturnDegrees";
+        "\tpreviousGate\tpulloutFloor\tlaunchRequests\texitRemaining\tturnDegrees\tpassId\tstationId\tstationModel\tseatId\tgunnerId\tgunnerAlive\tgunnerVehicle"+
+        "\tseatOccupant\tgunnerSide\tstationSide\tstationLife\tstationDisabled\tstationActive\tstationHierarchyActive";
     private sealed class Track
     {
         internal int Id;
@@ -46,6 +48,7 @@ internal static partial class AircraftGroundAttack
             Patch(typeof(AIPlane), "NeedRefill", null, nameof(RefillDecision));
             Patch(typeof(AIPlane), "TooFarFromBattleArea", null, nameof(LeashDecision));
             Patch(typeof(AIPlane), "ExitDive", nameof(BeforeExit));
+            Patch(typeof(VehiclePlane), "DropBombs", null, nameof(AfterBombs));
             Patch(typeof(AIPlane), "SetFlyAroundConquerArea", null, nameof(AfterPatrol));
             Patch(typeof(AIPlane), "GetBestAircraftVisibleEnemy", null, nameof(AfterSearch));
         }
@@ -56,7 +59,22 @@ internal static partial class AircraftGroundAttack
     private static void AfterPatrol(AIPlane __instance)=>Observe(__instance,"resume-patrol");
     private static void AfterSearch(AIPlane __instance,Spottable? __result)
     {
-        if(current?.Pointer==__instance.Pointer)Observe(__instance,__result is null?"search-empty":"search-found");
+        if(lookingForAir || current?.Pointer!=__instance.Pointer)return;
+        Observe(__instance,__result is null?"search-empty":"search-found");
+        if(__result!=null)Choice(__instance,"native",__result,search.Vehicle?.Cast<Spottable>(),0);
+    }
+    static partial void Choice(AIPlane ai,string action,Spottable? before,Spottable? after,int reserve,string? reason)
+    {
+        if(flightLog==null || flightLog.Closed)return;
+        static string Id(Spottable? t)
+        {
+            if(t==null)return "-";
+            if(t.TryCast<Soldier>() is {} s)return s==null?"lost":$"s{s.GetInstanceID()}";
+            if(t.TryCast<Vehicle>() is {} v)return v==null?"lost":$"v{v.GetInstanceID()}";
+            return "other";
+        }
+        try{Observe(ai,$"{action}:{reason??"ok"}:{Id(before)}>{Id(after)}:n={reserve}");}
+        catch(Exception){Observe(ai,"contact-unreadable");}
     }
     private static void RefillDecision(AIPlane __instance,bool __result)
     {
@@ -75,7 +93,44 @@ internal static partial class AircraftGroundAttack
     }
     private static void XYZ(StringBuilder b,Vector3 v)=>b.Append(CultureInfo.InvariantCulture,$"\t{v.x:F1}\t{v.y:F1}\t{v.z:F1}");
 
-    static partial void Observe(AIPlane ai,string? decision,Pass? pass)
+    private static void AfterBombs(VehiclePlane __instance)
+    {
+        if(current!=null && passes.TryGetValue(__instance.Pointer,out var p) && p.Station!=null && p.Mode==DiveMode.Bomb)
+            Observe(current,"emplacement-bomb-result",p);
+    }
+    static partial void StationTrigger(AIPlane ai,Pass p,bool pressed)
+    {
+        if(pressed==p.Firing)return;
+        p.Firing=pressed;
+        Observe(ai,pressed?"emplacement-strafe-request":"emplacement-strafe-stop",p);
+    }
+    private const string NoStation="\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-";
+    private static string StationFields(Vehicle? weapon,Turret? seat,Soldier? gunner)
+    {
+        try
+        {
+            static int Id(UnityEngine.Object? obj)=>obj==null?0:obj.GetInstanceID();
+            var v=gunner==null?null:gunner.GetCurrentVehicle();
+            var occupant=seat==null || weapon==null?null:seat.GetSittedUnit(weapon);
+            var data=$"\t{Id(weapon)}\t{(weapon==null?"-":Field(weapon.name_id))}\t{Id(seat)}\t{Id(gunner)}"+
+                $"\t{(gunner!=null && gunner.IsAlive)}\t{Id(v)}\t{Id(occupant)}\t{(gunner==null?"-":Field(gunner.faction))}";
+            return weapon==null ? data+"\t-\t-\t-\t-\t-" :
+                data+FormattableString.Invariant($"\t{Field(weapon.GetVehicleFaction())}\t{weapon.life}\t{weapon.IsDisabled()}\t{weapon.IsActive()}\t{weapon.gameObject.activeInHierarchy}");
+        }
+        catch(Exception){return NoStation;}
+    }
+    static partial void StationEvent(AIPlane ai,string action,Vehicle weapon,Turret? seat,Soldier? gunner)
+    {
+        if(flightLog==null || flightLog.Closed)return;
+        try
+        {
+            Observe(ai,$"emplacement-{action}:{(weapon==null?0:weapon.GetInstanceID())}:{(seat==null?0:seat.GetInstanceID())}",
+                null,StationFields(weapon,seat,gunner));
+        }
+        catch(Exception){Observe(ai,"emplacement-unreadable");}
+    }
+
+    static partial void Observe(AIPlane ai,string? decision,Pass? pass,string? stationData)
     {
         var log=flightLog;
         if(log==null||log.Closed)return;
@@ -103,7 +158,7 @@ internal static partial class AircraftGroundAttack
             if(decision!=null){record.Event=decision;record.RepeatAt=now+.5f;}
             record.Follow=follow;
             record.Next=now+(state==FlightState.doingDive?.2f:state==FlightState.preparingDive?.5f:1f);
-            if(pass==null)passes.TryGetValue(ai.Pointer,out pass);
+            pass??=FindPass(ai);
             var tr=plane.transform;
             var pos=tr.position;
             var forward=tr.forward;
@@ -167,6 +222,10 @@ internal static partial class AircraftGroundAttack
             if(pass?.Run is {} run)run.AppendStatus(b,pos,vel,goal);
             else b.Append("\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-");
             b.Append(inv,$"\t{Math.Max(0,ai.exitDiveEndTime-now):F2}\t{record.Turn:F1}");
+            b.Append('\t').Append(pass?.Serial??0);
+            if(stationData==null && pass?.Station is {} station)
+                stationData=StationFields(station.Weapon,station.Seat,station.Gunner);
+            b.Append(stationData??NoStation);
             log.Write(b.ToString(),decision is "first-shot" or "last-shot" or "unsafe" or "exit-dive" or "rocket abort");
             if(log.Closed)Plugin.Logger.LogWarning("Aircraft trace capacity reached. Recording stopped.");
         }
@@ -180,6 +239,14 @@ internal static partial class AircraftGroundAttack
     {
         private string gate="staging",previousGate="-";
         private int launchRequests;
+        partial void PathContact(Collider collider,Vector3 hit,Vector3 predicted,float offset,string verdict)
+        {
+            try
+            {
+                Observe(ai,FormattableString.Invariant($"rocket-path:{verdict}:collider={Field(collider.name)}#{collider.GetInstanceID()}:hit={hit.x:F2},{hit.y:F2},{hit.z:F2}:pred={predicted.x:F2},{predicted.y:F2},{predicted.z:F2}:offset={offset:F2}"));
+            }
+            catch(Exception){Observe(ai,"rocket-path:unreadable");}
+        }
         partial void Gate(string reason)
         {
             if(reason=="request")launchRequests++;
@@ -187,7 +254,7 @@ internal static partial class AircraftGroundAttack
         }
         internal void AppendStatus(StringBuilder b,Vector3 pos,Vector3 vel,Vector3 goal)
         {
-            float eta=vel.y< -1?(pos.y-(armor?goal.y:locked.y)-Plan.Height)/-vel.y:float.NaN;
+            float eta=vel.y< -1?(pos.y-goal.y-Plan.Height)/-vel.y:float.NaN;
             b.Append(CultureInfo.InvariantCulture,$"\t{profile.Id}\t{Plan.Angle:F0}\t{Plan.Speed:F1}\t{Plan.Height:F1}\t{Plan.Range:F1}\t{Plan.Floor:F1}\t{eta:F2}\t{rail}\t{miss:F2}\t{Tolerance:F1}\t{request}\t{salvo.Fired}\t{gate}");
             b.Append(CultureInfo.InvariantCulture,$"\t{previousGate}\t{Plan.Floor+Math.Max(15,-vel.y*.45f):F1}\t{launchRequests}");
         }

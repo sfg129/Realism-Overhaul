@@ -22,7 +22,7 @@ namespace ERRFO;
 
 
 
-    [BepInPlugin(Id, "RO", "1.33.281")]
+    [BepInPlugin(Id, "RO", "1.34.0")]
 
     [BepInDependency("local.er2.rocktraversal", BepInDependency.DependencyFlags.SoftDependency)]
 
@@ -53,6 +53,9 @@ public sealed class Plugin : BasePlugin
         {
 
             Compatibility.Begin();
+            SoundOverride.Enabled=settings.SoundOverride;
+            if(settings.SoundOverride)Compatibility.Run("SoundOverride",()=>{},SoundOverride.Clear);
+            Log.LogInfo("RO SoundOverride = "+settings.SoundOverride);
 
             WorkshopAiIsolation.Configure(settings.IsolateWorkshopAI);
 
@@ -180,7 +183,7 @@ public sealed class Plugin : BasePlugin
             },NativeMeshTriangles.Restore);
 
 
-            Compatibility.Run("DestroyerCrewVoice",()=>{},DestroyerCrewVoice.Clear);
+            if(settings.SoundOverride)Compatibility.Run("DestroyerCrewVoice",()=>{},DestroyerCrewVoice.Clear);
 
             Compatibility.Run("GroundTurretTraverse", GroundTurretTraverse.Initialize, GroundTurretTraverse.Shutdown);
             Compatibility.Run("ShermanStabilizer",()=>{ShermanStabilizer.Initialize(); AddComponent<ShermanStabilizerRunner>();},ShermanStabilizer.Shutdown);
@@ -221,13 +224,13 @@ public sealed class Plugin : BasePlugin
 
             Compatibility.Run("ArtilleryDamage",()=>{ArtilleryDamage.Initialize();});
 
-            Compatibility.Run("VehicleRicochetAudio",()=>{VehicleRicochetAudio.Initialize();},VehicleRicochetAudio.Shutdown);
-
-            Compatibility.Run("VehiclePenetrationAudio",()=>{VehiclePenetrationAudio.Initialize();},VehiclePenetrationAudio.Shutdown);
-
-            Compatibility.Run("SightAdjustmentAudio",()=>{SightAdjustmentAudio.Initialize();},SightAdjustmentAudio.Shutdown);
-
-            Compatibility.Run("StuartSideAudio",()=>{StuartSideAudio.Initialize();AddComponent<StuartSideAudioRunner>();},StuartSideAudio.Clear);
+            if(settings.SoundOverride)
+            {
+                Compatibility.Run("VehicleRicochetAudio",VehicleRicochetAudio.Initialize,VehicleRicochetAudio.Shutdown);
+                Compatibility.Run("VehiclePenetrationAudio",VehiclePenetrationAudio.Initialize,VehiclePenetrationAudio.Shutdown);
+                Compatibility.Run("SightAdjustmentAudio",SightAdjustmentAudio.Initialize,SightAdjustmentAudio.Shutdown);
+                Compatibility.Run("StuartSideAudio",()=>{StuartSideAudio.Initialize();AddComponent<StuartSideAudioRunner>();},StuartSideAudio.Clear);
+            }
 
 
 
@@ -255,7 +258,7 @@ public sealed class Plugin : BasePlugin
 
             Compatibility.Run("P51Volley",()=>{P51Volley.Initialize(); AddComponent<P51VolleyRunner>();},P51Volley.Shutdown);
 
-            Compatibility.Run("AircraftAudio",()=>{AircraftAudio.Initialize(); AddComponent<AircraftAudioRunner>();},AircraftAudio.Shutdown);
+            if(settings.SoundOverride)Compatibility.Run("AircraftAudio",()=>{AircraftAudio.Initialize(); AddComponent<AircraftAudioRunner>();},AircraftAudio.Shutdown);
 
             Compatibility.Run("GroundCampaignPreload",()=>{GroundCampaignPreload.Initialize();GroundCampaignPreload.Attach(AddComponent<PreloadRelease>());},GroundCampaignPreload.Clear);
 

@@ -13,6 +13,7 @@ internal static class StingerAudio
     private static readonly AircraftAudioSpec Single = AircraftAudioPolicy.Thirty with { Barrels = 1 };
     private static AudioClip[]? clips;
     private static bool warned;
+    private static readonly HashSet<IntPtr> stingers=new();
 
     // Match the infantry M1919 start/loop RMS after filtering and resampling.
     // Both near recordings already peak at full scale. Lift the midrange of
@@ -21,16 +22,27 @@ internal static class StingerAudio
     // M1919 520 loop RMS / resampled 1100 loop RMS. Keep the far tail relative.
     private const float FarGain = .84611f;
 
+    [HarmonyPriority(Priority.Last)]
     private static void Postfix(GenericGun __instance)
     {
-        if (__instance.item_id != "an_m2_stinger") return;
+        if(__instance.item_id!="an_m2_stinger"){stingers.Remove(__instance.Pointer);return;}
+        stingers.Add(__instance.Pointer);
+        Apply(__instance,false);
+    }
+    internal static void Apply(GenericGun __instance,bool playback)
+    {
+        if (!stingers.Contains(__instance.Pointer))return;
         try
         {
             if (clips == null || clips.Any(c => c == null))
             {
-                Clear();
+                if(playback && warned)return;
+                if(clips!=null)Release(clips);
+                clips=null;
                 clips = Build(__instance);
             }
+            if(playback && __instance.audioSource is {} source && source!=null && (source.mute||source.outputAudioMixerGroup!=null))
+                SoundOverride.Isolate(source);
             __instance.fireSound_start = clips[0];
             __instance.fireSound_loop = clips[1];
             __instance.fireSound_tail = clips[2];
@@ -58,9 +70,9 @@ internal static class StingerAudio
         try
         {
             float nearPitch = AircraftAudioPolicy.Pitch(60f / Single.Rpm, source.length, Single.NearRounds);
-            result[0] = Copy(gun.fireSound_start, nearPitch, lift: StartLift);
+            result[0] = Copy(SoundOverride.Original("M1919 Browning_Fire_Start",gun.fireSound_start), nearPitch, lift: StartLift);
             result[1] = Copy(near, nearPitch, lift: LoopLift);
-            result[2] = Copy(gun.fireSound_tail, 1f);
+            result[2] = Copy(SoundOverride.Original("M1919 Browning_Fire_End",gun.fireSound_tail), 1f);
             result[3] = Copy(far, AircraftAudioPolicy.Pitch(60f / Single.Rpm, far.length, Single.FarRounds), FarGain);
             result[4] = Copy(farTail, 1f, FarGain);
             return result;
@@ -116,7 +128,15 @@ internal static class StingerAudio
     }
     internal static void Clear()
     {
+        stingers.Clear();
         if (clips != null) Release(clips);
         clips = null;
     }
+}
+
+[HarmonyPatch(typeof(GenericGun),nameof(GenericGun.PlayFireSound))]
+internal static class StingerPlayback
+{
+    [HarmonyPriority(Priority.Last)]
+    private static void Prefix(GenericGun __instance)=>StingerAudio.Apply(__instance,true);
 }

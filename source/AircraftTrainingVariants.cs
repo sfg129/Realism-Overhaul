@@ -35,9 +35,19 @@ internal static class AircraftTrainingVariants
     }
 }
 
-[HarmonyPatch(typeof(PropData),nameof(PropData.A),new Type[0])]
+[HarmonyPatch]
 internal static class AircraftVariantPropName
 {
+    // The beta exposes the selector's localized name as GetName. Stable uses A.
+    internal static System.Reflection.MethodInfo ResolveName()
+    {
+        foreach(var name in new[]{"GetName","A"})
+            if(AccessTools.DeclaredMethod(typeof(PropData),name,Type.EmptyTypes) is {IsStatic:false} m &&
+               m.ReturnType==typeof(string))return m;
+        throw new MissingMethodException(nameof(PropData),"GetName / A");
+    }
+
+    private static System.Reflection.MethodBase TargetMethod()=>AircraftVariantPropName.ResolveName();
     private static void Postfix(PropData __instance,ref string __result)
     {if(GermanRoofVariants.Entry(__instance) is {} german){__result=GermanRoofVariants.Display(german,__result);return;}
      if(Isu122Dshk.IsEntry(__instance)){__result=Isu122Dshk.Display;return;}

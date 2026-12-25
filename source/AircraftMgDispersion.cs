@@ -6,7 +6,7 @@ internal static class AircraftMgDispersion
         => TableDispersion.Mounted("", spec.Weapon);
     internal static void Apply(P51VolleyState state)
     {
-        if(Desired(state.Spec) is float desired&&state.Weapon.dispersionAngle!=desired)
+        if((state.RocketSpread ?? Desired(state.Spec)) is float desired&&state.Weapon.dispersionAngle!=desired)
             state.Weapon.dispersionAngle=desired;
     }
 }
